@@ -1,0 +1,50 @@
+export { PromptEngine, createPromptEngine } from "./core/engine.js";
+export { PromptHistory, UndoStack } from "./core/history.js";
+export {
+  analyzePaste,
+  classifyPasteKind,
+  extractFilesFromClipboard,
+  normalizePastedText,
+  type AnalyzePasteOptions,
+  type AnalyzePasteResult,
+} from "./core/paste.js";
+export {
+  countLines,
+  createId,
+  createTextToken,
+  deleteBackward,
+  expandPasteToken,
+  getCursorFromTextOffset,
+  getCursorTextOffset,
+  getDisplayText,
+  getTokenDisplayText,
+  getTokenSerializedText,
+  getTokenSpans,
+  insertText,
+  insertToken,
+  isCursorAfterAtomicToken,
+  normalizeTokens,
+  reconcileTextChange,
+  removeToken,
+  serializeTokens,
+  type TokenSpan,
+} from "./core/tokens.js";
+export { detectActiveTrigger, fuzzyFilterItems } from "./core/triggers.js";
+export type {
+  AtomicToken,
+  CommandToken,
+  MentionToken,
+  PasteKind,
+  PasteToken,
+  PromptAttachment,
+  PromptBoxOptions,
+  PromptEngineState,
+  PromptSubmitPayload,
+  PromptToken,
+  TextToken,
+  TokenCursor,
+  TokenKind,
+  TriggerConfig,
+  TriggerItem,
+  TriggerMatch,
+} from "./types.js";

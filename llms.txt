@@ -1,0 +1,31 @@
+# promptbox
+
+> Zero-dependency headless AI prompt composer (~6.2 KB min+gzip core, ~8.6 KB with React) with inline @mentions, /commands, Smart Paste-Collapse, IME/CJK safety, undo/redo, and terminal prompt history.
+
+## Entrypoints
+
+- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `UndoStack`, `PromptHistory`, `insertText`, `insertToken`, `deleteBackward`, `removeToken`, `expandPasteToken`, `serializeTokens`).
+- `promptbox/react`: `"use client"` React 18/19 headless primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `usePromptBox`, `usePromptBoxContext`).
+
+## Key Capabilities
+
+- Linear `PromptToken[]` model (`text`, `mention`, `command`, `paste`) synced cleanly to a native `<textarea>` (no `contentEditable` bugs).
+- Smart Paste-Collapse: pastes >= 12 lines or >= 800 chars auto-collapse into `PasteToken` (`JSON`, `Code`, `Log`, `Pasted text`) and expand seamlessly in `payload.text` or via `expandPaste`.
+- Boundary-safe triggers: trigger characters (`@`, `/`, `#`) match only at index 0 or after whitespace (never `user@example.com` or URLs); async providers are `AbortController` + sequence guarded.
+- IME/CJK safe: `compositionstart`/`compositionend`, `isComposing`, `keyCode === 229`, and Safari post-composition timestamp guard prevent premature `Enter` submits.
+- Full SSR safety: `renderToString` works with zero warnings (`useSyncExternalStore` + isomorphic layout effect).
+
+## Quick Example
+
+```tsx
+import { PromptBox } from "promptbox/react";
+
+<PromptBox
+  triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]}
+  onSubmit={(payload) => sendMessage(payload.text)}
+>
+  <PromptBox.Attachments />
+  <PromptBox.Input placeholder="Type @ to mention files..." />
+  <PromptBox.Popover />
+</PromptBox>
+```
