@@ -8,6 +8,40 @@ export function createId(prefix = "tok"): string {
   return `${prefix}_${Date.now().toString(36)}_${idCounter.toString(36)}`;
 }
 
+function clonePlainValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => clonePlainValue(item)) as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = clonePlainValue(v);
+  }
+  return out as T;
+}
+
+/** Deep-clone a single `PromptToken` so snapshot mutations never alias history. */
+export function cloneToken(token: PromptToken): PromptToken {
+  if (token.kind === "text" || token.kind === "paste") {
+    return { ...token };
+  }
+  return {
+    ...token,
+    meta: token.meta ? clonePlainValue(token.meta) : undefined,
+  };
+}
+
+/** Deep-clone an array of `PromptToken` items. */
+export function cloneTokens(tokens: readonly PromptToken[]): PromptToken[] {
+  return tokens.map(cloneToken);
+}
+
 /** Return the compact display string rendered inside the editor for a token. */
 export function getTokenDisplayText(token: PromptToken): string {
   switch (token.kind) {
@@ -112,14 +146,37 @@ export function countLines(text: string): number {
   return text.split(/\r\n|\r|\n/).length;
 }
 
+/**
+ * Snap a display-text caret offset outside of any atomic chip span so the
+ * cursor never gets trapped inside an `@mention`, `/command`, or inline paste.
+ */
+export function snapOffsetOutsideAtomicToken(
+  tokens: readonly PromptToken[],
+  offset: number,
+  bias: "nearest" | "left" | "right" = "nearest",
+): number {
+  const spans = getTokenSpans(tokens);
+  const totalLen = spans.length > 0 ? spans[spans.length - 1]!.end : 0;
+  const clamped = Math.max(0, Math.min(offset, totalLen));
+
+  for (const span of spans) {
+    if (span.token.kind !== "text" && clamped > span.start && clamped < span.end) {
+      if (bias === "left") return span.start;
+      if (bias === "right") return span.end;
+      return clamped - span.start <= span.end - clamped ? span.start : span.end;
+    }
+  }
+  return clamped;
+}
+
 /** Convert a `TokenCursor` into a UTF-16 character offset within `getDisplayText(tokens)`. */
 export function getCursorTextOffset(
   tokens: readonly PromptToken[],
   cursor: TokenCursor,
 ): number {
   const spans = getTokenSpans(tokens);
-  if (spans.length === 0 || cursor.tokenIndex <= 0) {
-    if (spans.length === 0) return 0;
+  if (spans.length === 0 || cursor.tokenIndex < 0) {
+    return 0;
   }
   if (cursor.tokenIndex >= spans.length) {
     const last = spans[spans.length - 1];
@@ -150,9 +207,17 @@ export function getCursorFromTextOffset(
           offset: Math.max(0, textOffset - span.start),
         };
       }
+      if (textOffset <= span.start) {
+        return { tokenIndex: span.index, offset: 0 };
+      }
+      if (textOffset >= span.end) {
+        return { tokenIndex: span.index, offset: 1 };
+      }
+      const distLeft = textOffset - span.start;
+      const distRight = span.end - textOffset;
       return {
         tokenIndex: span.index,
-        offset: textOffset <= span.start ? 0 : 1,
+        offset: distLeft <= distRight ? 0 : 1,
       };
     }
   }
@@ -175,6 +240,28 @@ export function isCursorAfterAtomicToken(
   if ((tokenIndex >= tokens.length || offset === 0) && tokenIndex > 0) {
     const prev = tokens[tokenIndex - 1];
     return Boolean(prev && prev.kind !== "text");
+  }
+  return false;
+}
+
+/** Check whether pressing Delete at `cursor` targets an atomic chip token. */
+export function isCursorBeforeAtomicToken(
+  tokens: readonly PromptToken[],
+  cursor: TokenCursor,
+): boolean {
+  if (tokens.length === 0) return false;
+  const { tokenIndex, offset } = cursor;
+  if (tokenIndex >= tokens.length) return false;
+
+  const current = tokens[tokenIndex]!;
+  if (current.kind !== "text") {
+    if (offset === 0) return true;
+    const next = tokens[tokenIndex + 1];
+    return Boolean(next && next.kind !== "text");
+  }
+
+  if (offset >= current.text.length && tokenIndex + 1 < tokens.length) {
+    return tokens[tokenIndex + 1]!.kind !== "text";
   }
   return false;
 }
@@ -296,6 +383,20 @@ function deleteCharBefore(text: string, offset: number): { text: string; removed
   };
 }
 
+/** Remove the leading UTF-16 character or surrogate pair at `offset`. */
+function deleteCharAfter(text: string, offset: number): string {
+  if (offset < 0 || offset >= text.length) return text;
+  const firstCode = text.charCodeAt(offset);
+  let removedLen = 1;
+  if (offset + 1 < text.length && firstCode >= 0xd800 && firstCode <= 0xdbff) {
+    const nextCode = text.charCodeAt(offset + 1);
+    if (nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      removedLen = 2;
+    }
+  }
+  return text.slice(0, offset) + text.slice(offset + removedLen);
+}
+
 /**
  * Delete backward by one character inside a TextToken, or delete an entire
  * atomic chip token (`mention`, `command`, `paste`) as a single indivisible unit.
@@ -357,6 +458,81 @@ export function deleteBackward(
   };
 }
 
+/**
+ * Delete forward by one character inside a TextToken, or delete an entire
+ * atomic chip token (`mention`, `command`, `paste`) immediately after `cursorOrOffset`.
+ */
+export function deleteForward(
+  tokens: readonly PromptToken[],
+  cursorOrOffset: TokenCursor | number,
+): { tokens: PromptToken[]; cursor: TokenCursor; deleted?: PromptToken } {
+  const cursor =
+    typeof cursorOrOffset === "number"
+      ? getCursorFromTextOffset(tokens, cursorOrOffset)
+      : cursorOrOffset;
+  const spans = getTokenSpans(tokens);
+  const totalEnd = spans.length > 0 ? spans[spans.length - 1]!.end : 0;
+  const totalOffset = getCursorTextOffset(tokens, cursor);
+
+  if (tokens.length === 0 || totalOffset >= totalEnd) {
+    return {
+      tokens: [...tokens],
+      cursor: { tokenIndex: tokens.length, offset: 0 },
+    };
+  }
+
+  let targetIndex = -1;
+  let insideTextOffset = 0;
+
+  if (cursor.tokenIndex < tokens.length) {
+    const tok = tokens[cursor.tokenIndex]!;
+    if (tok.kind === "text") {
+      if (cursor.offset < tok.text.length) {
+        targetIndex = cursor.tokenIndex;
+        insideTextOffset = Math.max(0, cursor.offset);
+      } else if (cursor.tokenIndex + 1 < tokens.length) {
+        targetIndex = cursor.tokenIndex + 1;
+        insideTextOffset = 0;
+      }
+    } else if (cursor.offset <= 0) {
+      targetIndex = cursor.tokenIndex;
+    } else if (cursor.tokenIndex + 1 < tokens.length) {
+      targetIndex = cursor.tokenIndex + 1;
+      insideTextOffset = 0;
+    }
+  }
+
+  if (targetIndex < 0 || targetIndex >= tokens.length) {
+    return {
+      tokens: [...tokens],
+      cursor: { tokenIndex: tokens.length, offset: 0 },
+    };
+  }
+
+  const targetToken = tokens[targetIndex]!;
+  const targetSpan = spans[targetIndex]!;
+
+  if (targetToken.kind === "text") {
+    const updatedText = deleteCharAfter(targetToken.text, insideTextOffset);
+    const next = tokens.map((t, i) =>
+      i === targetIndex ? { ...targetToken, text: updatedText } : t,
+    );
+    const normalized = normalizeTokens(next);
+    return {
+      tokens: normalized,
+      cursor: getCursorFromTextOffset(normalized, targetSpan.start + insideTextOffset),
+    };
+  }
+
+  const next = tokens.filter((_, i) => i !== targetIndex);
+  const normalized = normalizeTokens(next);
+  return {
+    tokens: normalized,
+    cursor: getCursorFromTextOffset(normalized, targetSpan.start),
+    deleted: targetToken,
+  };
+}
+
 /** Remove a token by `tokenId` and normalize adjacent TextTokens. */
 export function removeToken(
   tokens: readonly PromptToken[],
@@ -380,7 +556,8 @@ export function expandPasteToken(
 
 /**
  * Reconcile a raw display-text edit (e.g. from a `<textarea>` `onChange` event)
- * against the existing token stream while preserving untouched atomic chips.
+ * against the existing token stream while anchoring ambiguity to `selectionOffset`
+ * and preserving untouched atomic chips.
  */
 export function reconcileTextChange(
   prevTokens: readonly PromptToken[],
@@ -388,38 +565,79 @@ export function reconcileTextChange(
   selectionOffset: number,
 ): { tokens: PromptToken[]; cursor: TokenCursor } {
   const prevDisplay = getDisplayText(prevTokens);
+  const clampedSel = Math.max(0, Math.min(selectionOffset, nextDisplayText.length));
+
   if (prevDisplay === nextDisplayText) {
     return {
       tokens: [...prevTokens],
-      cursor: getCursorFromTextOffset(prevTokens, selectionOffset),
+      cursor: getCursorFromTextOffset(prevTokens, clampedSel),
     };
   }
 
-  let prefixLen = 0;
-  const minLen = Math.min(prevDisplay.length, nextDisplayText.length);
-  while (
-    prefixLen < minLen &&
-    prevDisplay.charCodeAt(prefixLen) === nextDisplayText.charCodeAt(prefixLen)
-  ) {
-    prefixLen++;
+  let editStart = -1;
+  let editEnd = -1;
+  let insertedText = "";
+
+  const delta = nextDisplayText.length - prevDisplay.length;
+
+  // Fast, exact caret-anchored path for single insertions or deletions.
+  // Prevents prefix greedy matching from teleporting repeated characters (e.g. @@app.ts).
+  if (delta >= 0) {
+    const preLen = clampedSel - delta;
+    if (
+      preLen >= 0 &&
+      prevDisplay.slice(0, preLen) === nextDisplayText.slice(0, preLen) &&
+      prevDisplay.slice(preLen) === nextDisplayText.slice(clampedSel)
+    ) {
+      editStart = preLen;
+      editEnd = preLen;
+      insertedText = nextDisplayText.slice(preLen, clampedSel);
+    }
+  } else {
+    const delCount = -delta;
+    if (
+      clampedSel + delCount <= prevDisplay.length &&
+      prevDisplay.slice(0, clampedSel) === nextDisplayText.slice(0, clampedSel) &&
+      prevDisplay.slice(clampedSel + delCount) === nextDisplayText.slice(clampedSel)
+    ) {
+      editStart = clampedSel;
+      editEnd = clampedSel + delCount;
+      insertedText = "";
+    }
   }
 
-  let suffixLen = 0;
-  const maxSuffix = minLen - prefixLen;
-  while (
-    suffixLen < maxSuffix &&
-    prevDisplay.charCodeAt(prevDisplay.length - 1 - suffixLen) ===
-      nextDisplayText.charCodeAt(nextDisplayText.length - 1 - suffixLen)
-  ) {
-    suffixLen++;
-  }
+  // Fallback caret-clamped prefix/suffix diff for range replacements and IME commits.
+  if (editStart === -1) {
+    const minLen = Math.min(prevDisplay.length, nextDisplayText.length);
+    const maxPrefix = Math.min(minLen, clampedSel);
+    let prefixLen = 0;
+    while (
+      prefixLen < maxPrefix &&
+      prevDisplay.charCodeAt(prefixLen) === nextDisplayText.charCodeAt(prefixLen)
+    ) {
+      prefixLen++;
+    }
 
-  const editStart = prefixLen;
-  const editEnd = prevDisplay.length - suffixLen;
-  const insertedText = nextDisplayText.slice(
-    prefixLen,
-    nextDisplayText.length - suffixLen,
-  );
+    let suffixLen = 0;
+    const maxSuffix = Math.min(
+      minLen - prefixLen,
+      nextDisplayText.length - clampedSel,
+    );
+    while (
+      suffixLen < maxSuffix &&
+      prevDisplay.charCodeAt(prevDisplay.length - 1 - suffixLen) ===
+        nextDisplayText.charCodeAt(nextDisplayText.length - 1 - suffixLen)
+    ) {
+      suffixLen++;
+    }
+
+    editStart = prefixLen;
+    editEnd = prevDisplay.length - suffixLen;
+    insertedText = nextDisplayText.slice(
+      prefixLen,
+      nextDisplayText.length - suffixLen,
+    );
+  }
 
   const spans = getTokenSpans(prevTokens);
   const next: PromptToken[] = [];
@@ -460,7 +678,7 @@ export function reconcileTextChange(
       } else if (editStart >= span.end) {
         next.push(span.token);
       } else {
-        // User typed directly inside an atomic token span: place text right after it
+        // Direct typing inside an atomic token span: place text right after it
         next.push(span.token);
         pushInserted();
       }
@@ -479,8 +697,16 @@ export function reconcileTextChange(
       pushInserted();
       if (keepAfter) next.push(createTextToken(keepAfter));
     } else {
-      // Overlapped atomic token is removed by the range edit
+      // Partial or full replacement across an atomic token drops the chip while keeping any surviving literal slice
+      const keepBefore =
+        editStart > span.start
+          ? span.display.slice(0, editStart - span.start)
+          : "";
+      const keepAfter =
+        editEnd < span.end ? span.display.slice(editEnd - span.start) : "";
+      if (keepBefore) next.push(createTextToken(keepBefore));
       pushInserted();
+      if (keepAfter) next.push(createTextToken(keepAfter));
     }
   }
 
@@ -488,6 +714,6 @@ export function reconcileTextChange(
   const normalized = normalizeTokens(next);
   return {
     tokens: normalized,
-    cursor: getCursorFromTextOffset(normalized, selectionOffset),
+    cursor: getCursorFromTextOffset(normalized, clampedSel),
   };
 }

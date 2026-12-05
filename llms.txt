@@ -1,31 +1,69 @@
 # promptbox
 
-> Zero-dependency headless AI prompt composer (~6.2 KB min+gzip core, ~8.6 KB with React) with inline @mentions, /commands, Smart Paste-Collapse, IME/CJK safety, undo/redo, and terminal prompt history.
+> Zero-dependency headless AI prompt composer (~10 KB min+gzip core / ~14.4 KB with React) with inline `@mentions`, `/commands`, `<PromptBox.HighlightOverlay />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
+
+## Install
+
+- npm: `npm install promptbox`
+- shadcn v4 registry: `npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json`
 
 ## Entrypoints
 
-- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `UndoStack`, `PromptHistory`, `insertText`, `insertToken`, `deleteBackward`, `removeToken`, `expandPasteToken`, `serializeTokens`).
-- `promptbox/react`: `"use client"` React 18/19 headless primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `usePromptBox`, `usePromptBoxContext`).
+- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
+- `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `usePromptBox`, `usePromptBoxContext`).
 
-## Key Capabilities
+## Key Options (`PromptBoxOptions`)
 
-- Linear `PromptToken[]` model (`text`, `mention`, `command`, `paste`) synced cleanly to a native `<textarea>` (no `contentEditable` bugs).
-- Smart Paste-Collapse: pastes >= 12 lines or >= 800 chars auto-collapse into `PasteToken` (`JSON`, `Code`, `Log`, `Pasted text`) and expand seamlessly in `payload.text` or via `expandPaste`.
-- Boundary-safe triggers: trigger characters (`@`, `/`, `#`) match only at index 0 or after whitespace (never `user@example.com` or URLs); async providers are `AbortController` + sequence guarded.
-- IME/CJK safe: `compositionstart`/`compositionend`, `isComposing`, `keyCode === 229`, and Safari post-composition timestamp guard prevent premature `Enter` submits.
-- Full SSR safety: `renderToString` works with zero warnings (`useSyncExternalStore` + isomorphic layout effect).
+- `triggers?: TriggerConfig[]` — `{ char, items, tokenKind?, allowSpaces?, minQueryLength?, maxResults?, insertTrailingSpace? }`. Inline arrays/functions are structurally compared so re-renders never loop.
+- `pasteMode?: "tray" | "inline"` (default: `"tray"`) — `"tray"` puts collapsed pastes into `attachments` as `PasteAttachment` (`kind: "paste"`) without cluttering the textarea; `"inline"` inserts `[JSON · 42 lines]` `PasteToken`s into text.
+- `collapsePaste?: boolean` (default: `true`), `collapsePasteLines?: number` (default: `12`), `collapsePasteChars?: number` (default: `800`).
+- `value?: string`, `defaultValue?: string`, `initialValue?: string`, `initialTokens?: PromptToken[]`.
+- `disabled?: boolean`, `readOnly?: boolean`.
+- `clearOnSubmit?: boolean | "always"` (default: `true`; restores pre-submit tokens, attachments, and undo stack if `onSubmit` throws or returns/resolves `false`).
+- `allowConcurrentSubmit?: boolean` (default: `false`; ignores double submits while async `onSubmit` is pending).
+- `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`, `onFileRejected?: (rejected) => void`, `onFilesAdded?: (files) => void`.
+- `onSubmit?: (payload: PromptSubmitPayload) => unknown`, `onChange?: (text: string, tokens: PromptToken[]) => void`.
 
-## Quick Example
+## Styling Hooks (`data-*`)
+
+- Root: `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`.
+- Popover & Options: `data-open`, `data-loading`, `data-active`, `aria-selected`.
+- HighlightOverlay & Attachments: `data-highlight-overlay`, `data-token-kind="mention|command|paste|attachment"`, `data-paste-kind`, `data-attachment-preview`.
+
+## Quick React Example
 
 ```tsx
 import { PromptBox } from "promptbox/react";
 
 <PromptBox
   triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]}
-  onSubmit={(payload) => sendMessage(payload.text)}
+  onSubmit={async (payload) => sendMessage(payload.text)}
 >
   <PromptBox.Attachments />
-  <PromptBox.Input placeholder="Type @ to mention files..." />
-  <PromptBox.Popover />
+  <div className="relative">
+    <PromptBox.HighlightOverlay />
+    <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask AI..." />
+  </div>
+  <PromptBox.Popover portal />
 </PromptBox>
 ```
+
+## Framework-Agnostic Core Example
+
+```ts
+import { createPromptEngine } from "promptbox";
+
+const engine = createPromptEngine({ triggers: [{ char: "@", items: fileItems }] });
+engine.setText("@app", 4);
+engine.selectTriggerItem(engine.getSnapshot().triggerItems[0]!);
+const payload = engine.submit(); // payload.text expands all pastes and values
+```
+
+## Common Mistakes to Avoid
+
+1. **DO NOT hand-roll `contentEditable` or naive `<textarea>` regex `@` matching**: `contentEditable` breaks mobile keyboards, IME, and SSR; naive regex triggers on `user@example.com`.
+2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**: `<PromptBox.Input>` must have a transparent background and sit inside a `position: relative` container with `<PromptBox.HighlightOverlay />` behind it so pill `<mark>` highlights remain visible.
+3. **DO NOT add horizontal padding/margin to `[data-token-kind]` inside `<PromptBox.HighlightOverlay />`**: horizontal padding shifts mirror character metrics out of sync with the `<textarea>` caret.
+4. **DO NOT expect `[JSON · 42 lines]` inside `<textarea>` in v0.2.0 default mode**: `pasteMode` defaults to `"tray"` (clean `PasteAttachment` in `<PromptBox.Attachments>`). Pass `pasteMode="inline"` if you want inline paste chips inside the textarea.
+5. **DO NOT read `displayText` for LLM prompts**: always submit `payload.text` (which expands all tray/inline pastes and canonical `mention.value` paths), while using `payload.mentions`, `payload.commands`, `payload.pastes`, and `payload.attachments` for metadata.
+6. **DO NOT manually revoke `blob:` URLs before `onSubmit` finishes**: `promptbox` automatically revokes `blob:` URLs in `removeAttachment()`, `clear({ clearAttachments: true })`, and `destroy()`/`dispose()`, while keeping them alive during async submit rollback.

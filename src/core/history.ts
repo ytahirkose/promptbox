@@ -1,3 +1,11 @@
+import type { PromptToken } from "../types.js";
+import { cloneTokens, createTextToken, serializeTokens } from "./tokens.js";
+
+export interface UndoStackSnapshot<TSnapshot> {
+  past: TSnapshot[];
+  future: TSnapshot[];
+}
+
 /**
  * Bounded undo/redo snapshot stack. Stores full immutable token snapshots so
  * `Cmd/Ctrl+Z` restores deleted atomic chips and collapsed paste tokens cleanly.
@@ -54,6 +62,20 @@ export class UndoStack<TSnapshot> {
     }
   }
 
+  /** Capture a shallow/clonable snapshot of undo & redo stacks for rollback recovery. */
+  clone(cloneItem?: (item: TSnapshot) => TSnapshot): UndoStackSnapshot<TSnapshot> {
+    return {
+      past: cloneItem ? this.past.map(cloneItem) : [...this.past],
+      future: cloneItem ? this.future.map(cloneItem) : [...this.future],
+    };
+  }
+
+  /** Restore undo & redo stacks from a previously captured `UndoStackSnapshot`. */
+  restore(snapshot: UndoStackSnapshot<TSnapshot>): void {
+    this.past = [...snapshot.past];
+    this.future = [...snapshot.future];
+  }
+
   /** Clear both undo and redo stacks. */
   clear(): void {
     this.past = [];
@@ -61,17 +83,48 @@ export class UndoStack<TSnapshot> {
   }
 }
 
+function toTokenList(input: string | readonly PromptToken[]): PromptToken[] {
+  if (typeof input === "string") {
+    return input.length > 0 ? [createTextToken(input)] : [];
+  }
+  return cloneTokens(input);
+}
+
+function areEntriesEqual(
+  a: readonly PromptToken[] | undefined,
+  b: readonly PromptToken[],
+): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ta = a[i]!;
+    const tb = b[i]!;
+    if (ta.kind !== tb.kind) return false;
+    if (serializeTokens([ta]) !== serializeTokens([tb])) return false;
+  }
+  return true;
+}
+
+export interface PromptHistoryStateSnapshot {
+  entries: PromptToken[][];
+  index: number;
+  draft: PromptToken[];
+}
+
 /**
- * Terminal-style submitted prompt history with `ArrowUp`/`ArrowDown` navigation
- * that preserves the user's unsent draft when returning to the bottom.
+ * Terminal-style submitted prompt history with `ArrowUp`/`ArrowDown` navigation.
+ * Stores deep-cloned `PromptToken[]` snapshots so collapsed paste tokens and
+ * `@mention` / `/command` chips survive history navigation and draft recovery.
  */
 export class PromptHistory {
-  private entries: string[] = [];
+  private entries: PromptToken[][] = [];
   private maxSize: number;
   private index = -1;
-  private draft = "";
+  private draft: PromptToken[] = [];
 
-  constructor(maxSize = 50, initialEntries?: readonly string[]) {
+  constructor(
+    maxSize = 50,
+    initialEntries?: readonly (string | readonly PromptToken[])[],
+  ) {
     this.maxSize = Math.max(1, maxSize);
     if (initialEntries) {
       for (const entry of initialEntries) {
@@ -80,11 +133,14 @@ export class PromptHistory {
     }
   }
 
-  /** Append a submitted prompt to history and reset navigation state. */
-  add(prompt: string): void {
-    if (prompt.trim().length === 0) return;
-    if (this.entries[this.entries.length - 1] !== prompt) {
-      this.entries.push(prompt);
+  /** Append a submitted prompt (`string` or `PromptToken[]`) and reset navigation state. */
+  add(prompt: string | readonly PromptToken[]): void {
+    const tokens = toTokenList(prompt);
+    if (serializeTokens(tokens).trim().length === 0) return;
+
+    const last = this.entries[this.entries.length - 1];
+    if (!areEntriesEqual(last, tokens)) {
+      this.entries.push(tokens);
       if (this.entries.length > this.maxSize) {
         this.entries.shift();
       }
@@ -93,43 +149,56 @@ export class PromptHistory {
   }
 
   /**
-   * Move backward (older) through history. On the first step up, saves
-   * `currentDraft` so pressing `ArrowDown` back to the bottom restores it.
+   * Move backward (older) through history as structured `PromptToken[]`.
+   * Saves a deep clone of `currentDraft` on the first step up so returning to the
+   * bottom restores the exact unsent tokens (including mentions and collapsed pastes).
    */
-  navigateUp(currentDraft: string): string | null {
+  navigateUpTokens(currentDraft: readonly PromptToken[]): PromptToken[] | null {
     if (this.entries.length === 0) return null;
     if (this.index === -1) {
-      this.draft = currentDraft;
+      this.draft = cloneTokens(currentDraft);
       this.index = this.entries.length - 1;
-      return this.entries[this.index]!;
+      return cloneTokens(this.entries[this.index]!);
     }
     if (this.index > 0) {
       this.index--;
-      return this.entries[this.index]!;
+      return cloneTokens(this.entries[this.index]!);
     }
     return null;
   }
 
   /**
-   * Move forward (newer) through history, restoring the saved unsent draft
-   * once moving past the most recent history item.
+   * Move forward (newer) through history as structured `PromptToken[]`,
+   * restoring the saved unsent draft tokens when returning past the newest entry.
    */
-  navigateDown(): string | null {
+  navigateDownTokens(): PromptToken[] | null {
     if (this.index === -1) return null;
     if (this.index < this.entries.length - 1) {
       this.index++;
-      return this.entries[this.index]!;
+      return cloneTokens(this.entries[this.index]!);
     }
     this.index = -1;
-    const restored = this.draft;
-    this.draft = "";
+    const restored = cloneTokens(this.draft);
+    this.draft = [];
     return restored;
+  }
+
+  /** String-convenience wrapper around `navigateUpTokens`. */
+  navigateUp(currentDraft: string): string | null {
+    const res = this.navigateUpTokens(toTokenList(currentDraft));
+    return res === null ? null : serializeTokens(res);
+  }
+
+  /** String-convenience wrapper around `navigateDownTokens`. */
+  navigateDown(): string | null {
+    const res = this.navigateDownTokens();
+    return res === null ? null : serializeTokens(res);
   }
 
   /** Reset active history navigation back to draft mode (`-1`). */
   resetNavigation(): void {
     this.index = -1;
-    this.draft = "";
+    this.draft = [];
   }
 
   /** Current navigation index (`-1` when editing the live draft). */
@@ -137,9 +206,30 @@ export class PromptHistory {
     return this.index;
   }
 
-  /** Read-only list of recorded prompt strings (oldest to newest). */
+  /** Read-only list of recorded serialized prompt strings (oldest to newest). */
   getEntries(): readonly string[] {
-    return this.entries;
+    return this.entries.map((entry) => serializeTokens(entry));
+  }
+
+  /** Deep-cloned list of structured `PromptToken[]` history entries (oldest to newest). */
+  getTokenEntries(): PromptToken[][] {
+    return this.entries.map((entry) => cloneTokens(entry));
+  }
+
+  /** Capture internal history state for rollback recovery. */
+  cloneState(): PromptHistoryStateSnapshot {
+    return {
+      entries: this.entries.map((entry) => cloneTokens(entry)),
+      index: this.index,
+      draft: cloneTokens(this.draft),
+    };
+  }
+
+  /** Restore internal history state from a captured snapshot. */
+  restoreState(snapshot: PromptHistoryStateSnapshot): void {
+    this.entries = snapshot.entries.map((entry) => cloneTokens(entry));
+    this.index = snapshot.index;
+    this.draft = cloneTokens(snapshot.draft);
   }
 
   /** Update maximum history capacity. */

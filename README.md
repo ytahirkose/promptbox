@@ -1,10 +1,36 @@
 # promptbox
 
-**The Cursor / Claude-grade AI prompt composer — ~6.2 KB min+gzip core (~8.6 KB with React) instead of ~284 KB of TipTap.**
+[![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
+[![license](https://img.shields.io/npm/l/promptbox.svg)](./LICENSE)
+[![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 
-Zero runtime dependencies. Zero `contentEditable` cursor bugs. Zero broken `<textarea>` hacks.
+**The Cursor / Claude-grade AI prompt composer — ~10 KB min+gzip core (`10,203 B`) / ~14.4 KB with React (`14,753 B`), zero runtime deps.**
 
-`promptbox` gives your AI chat interface inline `@mentions` and `/commands`, **Smart Paste-Collapse** (`JSON`, `Code`, `Log`, `Pasted text`), **IME/CJK composition safety**, atomic chip `Backspace` + `Cmd/Ctrl+Z` chip restoration, terminal-style `ArrowUp`/`ArrowDown` prompt history, async stale-guarded trigger search, drag-and-drop file attachments, and full SSR compatibility.
+```bash
+npm install promptbox
+# Or add the Tailwind v4 shadcn registry block directly:
+npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json
+```
+
+```tsx
+import { PromptBox } from "promptbox/react";
+
+export function ChatComposer() {
+  return (
+    <PromptBox triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]} onSubmit={(p) => console.log(p.text, p.mentions, p.pastes)}>
+      <PromptBox.Attachments />
+      <PromptBox.Input placeholder="Ask anything... (@ to mention, / for commands)" />
+      <PromptBox.Popover />
+    </PromptBox>
+  );
+}
+```
+
+Zero `contentEditable` cursor bugs. Zero broken `<textarea>` regex hacks. Zero 280 KB rich-text bundles.
+
+`promptbox` gives your AI chat interface inline `@mentions` and `/commands`, **`<PromptBox.HighlightOverlay />`** pill highlighting, **Smart Paste-Collapse** (`tray` mode by default or `inline`), **IME/CJK composition safety**, atomic `ArrowLeft`/`ArrowRight`/`Backspace`/`Delete` + `Cmd/Ctrl+Z` chip restoration, caret-following portal popovers, structured-token `ArrowUp`/`ArrowDown` history, async failure rollback, validated file/image drops, and full SSR + React `<StrictMode>` compatibility.
+
+> Measure exact bundle sizes anytime with `npm run size` (`dist/index.js` = `34,732 B` raw / `10,203 B` gzip; `dist/react.js` = `49,587 B` raw / `14,753 B` gzip).
 
 ---
 
@@ -12,15 +38,17 @@ Zero runtime dependencies. Zero `contentEditable` cursor bugs. Zero broken `<tex
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **6.2 KB core / 8.6 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~10 KB core / ~14.4 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
-| Smart Paste-Collapse (`JSON`/`Code`/`Log`) | No | No | Custom plugin | **Built-in** |
-| IME / CJK Enter safety (Japanese/Chinese/Korean) | Manual | Notoriously buggy | Partial | **Built-in (3-layer guard)** |
-| `Cmd/Ctrl+Z` restores deleted chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
-| Terminal `ArrowUp`/`ArrowDown` history + draft save | Manual | Manual | Manual | **Built-in (`PromptHistory`)** |
+| Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (mirror `<mark>` overlay)** |
+| Smart Paste-Collapse (`tray` & `inline`) | No | No | Custom plugin | **Built-in (`JSON`/`Code`/`Log`)** |
+| IME / CJK Enter safety (JA/ZH/KO) | Manual | Notoriously buggy | Partial | **Built-in (4-layer guard)** |
+| `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
+| `ArrowUp`/`ArrowDown` history + draft save | Manual | Manual | Manual | **Built-in (preserves chips)** |
+| Failed async `onSubmit` rollback | Manual | Manual | Manual | **Built-in (`isSubmitting` + restore)** |
 | Email / URL non-trigger (`user@example.com`) | Manual regex | Manual | Plugin config | **Built-in boundary check** |
-| React 18/19 + SSR (`renderToString`) | Yes | Hydration mismatches | Heavy setup | **Yes (`useSyncExternalStore`)** |
+| React 18/19 + `<StrictMode>` + SSR | Yes | Hydration mismatches | Heavy setup | **Yes (`useSyncExternalStore`)** |
 
 ---
 
@@ -32,33 +60,14 @@ npm install promptbox
 
 Peer dependencies (optional if you only use the framework-agnostic core): `react >= 18`, `react-dom >= 18`.
 
----
-
-## 5-Line Quick Start
-
-```tsx
-import { PromptBox } from "promptbox/react";
-
-export function ChatComposer() {
-  return (
-    <PromptBox
-      triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]}
-      onSubmit={(payload) => console.log(payload.text, payload.mentions, payload.pastes)}
-    >
-      <PromptBox.Attachments />
-      <PromptBox.Input placeholder="Ask anything... (@ to mention, / for commands)" />
-      <PromptBox.Popover />
-    </PromptBox>
-  );
-}
-```
+Try the standalone browser playground in [`demo/index.html`](./demo/index.html) (serve the repo root via `npx serve .` and open `/demo/index.html`).
 
 ---
 
 ## What Makes It Different
 
-### 1. Smart Paste-Collapse
-Pasting 60 lines of JSON, stack traces, or TypeScript code into an AI chat box normally wrecks the viewport. `promptbox` automatically detects large pastes (defaults: `>= 12` lines or `>= 800` chars), classifies them as **`JSON`**, **`Code`**, **`Log`**, or **`Pasted text`**, and collapses them into an atomic `[JSON · 42 lines]` chip—while keeping the **full original text** intact for `payload.text` on submit or one-click **Expand** back into editable text.
+### 1. Smart Paste-Collapse (`pasteMode: "tray"` default or `"inline"`)
+Pasting 80 lines of JSON, stack traces, or TypeScript code into an AI chat box normally wrecks the viewport. `promptbox` automatically detects large pastes (defaults: `>= 12` lines or `>= 800` chars), classifies them as **`JSON`**, **`Code`**, **`Log`**, or **`Pasted text`**, and in default `"tray"` mode turns them into clean `PasteAttachment` chips in `<PromptBox.Attachments>` with **Preview**, **Expand** (into editor text), and **Remove** buttons—without cluttering the `<textarea>`. Prefer inline `[JSON · 42 lines]` tokens inside the text stream? Pass `pasteMode="inline"`. Either way, `payload.text` expands the full content on submit.
 
 ### 2. Bulletproof IME / CJK Composition Safety
 Japanese, Chinese, and Korean input methods fire `Enter` to confirm candidate characters—which naive `onKeyDown` handlers mistakenly treat as "submit prompt." `promptbox` guards against:
@@ -69,23 +78,25 @@ Japanese, Chinese, and Korean input methods fire `Enter` to confirm candidate ch
 
 Confirming IME candidates **never** submits prematurely.
 
-### 3. Boundary-Safe Triggers + Stale-Guarded Async Search
-- `user@example.com` and `https://example.com/path` **never** falsely open `@` or `/` popovers—triggers only activate at index `0` or immediately after whitespace.
-- Static lists use a zero-dependency ranked fuzzy matcher (**exact > prefix > word-boundary > subsequence**).
-- Async providers receive `(query, signal)` with automatic `AbortController` cancellation and sequence-number stale-result discarding.
+### 3. Inline Chip Highlights, Atomic Navigation & Caret-Following Popover
+- **`<PromptBox.HighlightOverlay />`**: Zero-dep mirror backdrop synced with `<PromptBox.Input>` scroll and metrics that renders subtle pill `<mark data-token-kind="mention|command|paste">` highlights directly behind inline tokens using `getTokenSpans()`.
+- **Atomic navigation**: `ArrowLeft`, `ArrowRight`, `Backspace`, `Delete`, and mouse clicks snap outside atomic chip spans so your caret never gets trapped inside `@app.ts`.
+- **Caret-following & portal popover**: `getCaretCoordinates(textarea, offset)` measures pixel coordinates for `<PromptBox.Popover portal />`, alongside outside-click dismiss, `onMouseMove` hover selection sync, and `scrollIntoView({ block: "nearest" })` on keyboard navigation.
 
-### 4. Atomic Chips + True Chip-Restoring Undo
-Pressing `Backspace` right after `@app.ts` or `[JSON · 42 lines]` deletes the entire chip in **one keystroke**. Pressing `Cmd/Ctrl+Z` restores the exact structured `MentionToken`, `CommandToken`, or `PasteToken`—metadata and full collapsed content included.
+### 4. Production Reliability: Async Rollback, File Validation & Auto-Resize
+- **Failed async `onSubmit` recovery**: While an async `onSubmit` promise is pending, `state.isSubmitting` prevents duplicate submits (`allowConcurrentSubmit` to override). If `onSubmit` throws or returns/resolves to `false` (unless `clearOnSubmit="always"`), the exact pre-submit tokens, attachments, and undo stack are restored automatically.
+- **File & clipboard polish**: Enforce `accept`, `maxFileSize`, and `maxFiles` with `onFileRejected`, automatically revoke `blob:` preview URLs on removal/clear/unmount, render `<img>` thumbnails in `<PromptBox.Attachments>`, and dedupe clipboard pastes when an image `File` carries a synthetic filename in `text/plain`.
+- **Auto-resize `<PromptBox.Input>`**: Smoothly grows between `minRows` and `maxRows` (`autoResize={true}` by default).
 
 ---
 
 ## Headless Tailwind v4 / shadcn Recipe
 
-`promptbox` ships zero CSS and exposes clean ARIA attributes and `data-*` state hooks (`data-empty`, `data-open`, `data-dragging`, `data-active`, `data-token-kind`).
+`promptbox` ships zero CSS and exposes clean ARIA attributes and `data-*` state hooks (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-active`, `data-token-kind`).
 
 ```tsx
 import { PromptBox } from "promptbox/react";
-import type { TriggerConfig } from "promptbox";
+import type { PromptSubmitPayload, TriggerConfig } from "promptbox";
 
 const triggers: TriggerConfig[] = [
   {
@@ -105,22 +116,33 @@ const triggers: TriggerConfig[] = [
   },
 ];
 
-export function AiPromptBar({ onSend }: { onSend: (text: string) => void }) {
+export function AiPromptBar({
+  onSend,
+}: {
+  onSend: (payload: PromptSubmitPayload) => Promise<boolean | void>;
+}) {
   return (
     <PromptBox
       triggers={triggers}
-      onSubmit={(payload) => onSend(payload.text)}
-      className="relative rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm transition data-[dragging=true]:border-blue-500 data-[dragging=true]:bg-blue-50/40 dark:border-zinc-800 dark:bg-zinc-950"
+      accept="image/*,.ts,.md"
+      maxFiles={5}
+      maxFileSize={5 * 1024 * 1024}
+      onSubmit={onSend}
+      className="relative rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm transition data-[disabled=true]:opacity-60 data-[dragging=true]:border-blue-500 data-[dragging=true]:bg-blue-50/40 dark:border-zinc-800 dark:bg-zinc-950"
     >
       {({ submit, state }) => (
         <>
-          <PromptBox.Attachments className="mb-2 flex flex-wrap gap-1.5" />
+          <PromptBox.Attachments className="mb-2 flex flex-wrap gap-1.5 empty:hidden" />
 
-          <PromptBox.Input
-            rows={2}
-            placeholder="Message AI... Type @ for files, / for commands"
-            className="w-full resize-none bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
-          />
+          <div className="relative">
+            <PromptBox.HighlightOverlay className="text-sm leading-6" />
+            <PromptBox.Input
+              minRows={2}
+              maxRows={8}
+              placeholder="Message AI... Type @ for files, / for commands"
+              className="relative z-10 w-full resize-none bg-transparent text-sm leading-6 text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+            />
+          </div>
 
           <div className="mt-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">
@@ -140,15 +162,18 @@ export function AiPromptBar({ onSend }: { onSend: (text: string) => void }) {
 
             <button
               type="button"
-              disabled={state.isEmpty}
+              disabled={state.isEmpty || state.isSubmitting}
               onClick={() => submit()}
               className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
             >
-              Send
+              {state.isSubmitting ? "Sending..." : "Send"}
             </button>
           </div>
 
-          <PromptBox.Popover className="absolute bottom-full left-0 z-50 mb-2 w-72 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-800 dark:bg-zinc-900">
+          <PromptBox.Popover
+            portal
+            className="z-50 w-72 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
+          >
             {({ items, loading, getOptionProps }) =>
               loading ? (
                 <div className="px-3 py-2 text-xs text-zinc-500">Searching...</div>
@@ -183,21 +208,22 @@ export function AiPromptBar({ onSend }: { onSend: (text: string) => void }) {
 
 ### React Bindings (`promptbox/react`)
 
-- **`<PromptBox>`**: Compound root & context provider accepting all `PromptBoxOptions` plus `engine?: PromptEngine` and `children` (node or render function). Exposes `data-empty`, `data-open`, `data-dragging`, and drag/drop file handlers.
-- **`<PromptBox.Input>`**: Headless `<textarea>` with `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`, IME guards, atomic `Backspace`, `Cmd/Ctrl+Z`, `ArrowUp`/`ArrowDown` history, and paste collapse.
+- **`<PromptBox>`**: Compound root & context provider accepting all `PromptBoxOptions` (`value`, `defaultValue`, `initialValue`, `initialTokens`, `triggers`, `pasteMode`, `collapsePasteLines`, `collapsePasteChars`, `clearOnSubmit`, `allowConcurrentSubmit`, `disabled`, `readOnly`, `maxFiles`, `maxFileSize`, `accept`, `onSubmit`, `onChange`, `onFilesAdded`, `onFileRejected`) plus `engine?: PromptEngine` and `children` (node or render function). Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`.
+- **`<PromptBox.Input>`**: Headless auto-resizing `<textarea>` (`autoResize`, `minRows`, `maxRows`) with `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`, IME guards, atomic `ArrowLeft`/`ArrowRight`/`Backspace`/`Delete` & click snapping, `Cmd/Ctrl+Z`, `ArrowUp`/`ArrowDown` history, and clipboard paste collapse/dedupe.
+- **`<PromptBox.HighlightOverlay>`**: Zero-dependency scroll- and metric-synced mirror backdrop painting pill `<mark data-token-kind="mention|command|paste">` highlights behind inline tokens (`tokenClassName`, `unstyled`).
 - **`<PromptBox.Trigger char="@" />`**: Button that inserts a trigger character at a safe boundary and opens the popover (`data-active`).
-- **`<PromptBox.Popover>`**: Headless `role="listbox"` popover (`data-open`, `data-loading`) with `children` render-prop (`items`, `activeIndex`, `loading`, `query`, `selectItem`, `getOptionProps`) or default unstyled `<button role="option">` items.
-- **`<PromptBox.Attachments>`**: Renders atomic chips (`mention`, `command`, `paste`) and dropped/pasted file attachments, or passes `{ tokens, attachments, removeToken, expandPaste, removeAttachment }` to a render-prop.
+- **`<PromptBox.Popover>`**: Headless `role="listbox"` popover (`portal`, `followCaret`, `keepMounted`, `emptyContent`, `data-open`, `data-loading`) with outside-click dismiss, `onMouseMove` hover sync, `scrollIntoView({ block: "nearest" })`, and `children` render-prop (`items`, `activeIndex`, `loading`, `query`, `char`, `caret`, `selectItem`, `getOptionProps`).
+- **`<PromptBox.Attachments>`**: Renders inline atomic chips, tray `PasteAttachment` chips (with **Preview**, **Expand**, and **×** buttons), and file/image `<img>` thumbnails, or passes `{ tokens, attachments, removeToken, expandPaste, removeAttachment }` to a render-prop.
 - **`<PromptBox.Chip token={...} />`**: Individual removable/expandable chip with `data-token-kind="mention" | "command" | "paste"`.
-- **`usePromptBox(options)`**: Hook returning `{ engine, state, inputRef, isDragging, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger }`.
+- **`usePromptBox(options)`**: Hook returning `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger }`.
 
 ### Framework-Agnostic Core (`promptbox`)
 
-- **`createPromptEngine(options)` / `PromptEngine`**: `useSyncExternalStore`-compatible engine (`subscribe`, `getSnapshot`, `setText`, `setCursorOffset`, `insertText`, `insertToken`, `selectTriggerItem`, `openTrigger`, `dismissTrigger`, `moveActiveItem`, `deleteBackward`, `removeToken`, `expandPaste`, `paste`, `addAttachments`, `removeAttachment`, `undo`, `redo`, `historyUp`, `historyDown`, `clear`, `getSubmitPayload`, `submit`, `destroy`).
-- **Token stream utilities**: `insertText`, `insertToken`, `deleteBackward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `serializeTokens`, `getDisplayText`, `countLines`, `getCursorTextOffset`, `getCursorFromTextOffset`, `normalizeTokens`.
-- **Smart paste**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `normalizePastedText`.
-- **Triggers**: `detectActiveTrigger`, `fuzzyFilterItems`.
-- **History**: `UndoStack`, `PromptHistory`.
+- **`createPromptEngine(options)` / `PromptEngine`**: `useSyncExternalStore`-compatible engine (`subscribe`, `getSnapshot`, `updateOptions`, `setText`, `setCursorOffset`, `insertText`, `insertToken`, `selectTriggerItem`, `openTrigger`, `dismissTrigger`, `moveActiveItem`, `setActiveItemIndex`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPaste`, `paste`, `addAttachments`, `removeAttachment`, `undo`, `redo`, `historyUp`, `historyDown`, `clear`, `getSubmitPayload`, `submit`, `abortPendingSearches`, `resume`, `destroy`, `dispose`).
+- **Token stream utilities**: `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `serializeTokens`, `getDisplayText`, `getTokenSpans`, `snapOffsetOutsideAtomicToken`, `countLines`, `getCursorTextOffset`, `getCursorFromTextOffset`, `normalizeTokens`, `cloneToken`, `cloneTokens`.
+- **Smart paste & validation**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `normalizePastedText`.
+- **Caret & triggers**: `getCaretCoordinates`, `detectActiveTrigger`, `fuzzyFilterItems`.
+- **History**: `UndoStack`, `PromptHistory` (stores deep-cloned `PromptToken[]` snapshots).
 
 ---
 

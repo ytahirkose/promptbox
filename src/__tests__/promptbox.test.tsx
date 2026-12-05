@@ -1,5 +1,13 @@
+import { StrictMode, createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import {
   PromptHistory,
@@ -8,10 +16,12 @@ import {
   countLines,
   createPromptEngine,
   deleteBackward,
+  deleteForward,
   detectActiveTrigger,
   expandPasteToken,
   extractFilesFromClipboard,
   fuzzyFilterItems,
+  getCaretCoordinates,
   getCursorFromTextOffset,
   getCursorTextOffset,
   getDisplayText,
@@ -20,12 +30,15 @@ import {
   reconcileTextChange,
   removeToken,
   serializeTokens,
+  shouldSkipSyntheticFilenamePaste,
+  snapOffsetOutsideAtomicToken,
 } from "../index.js";
 import type {
   CommandToken,
   MentionToken,
   PasteToken,
   PromptSubmitPayload,
+  RejectedFile,
   TriggerConfig,
   TriggerItem,
 } from "../index.js";
@@ -34,6 +47,7 @@ import { PromptBox } from "../react/index.js";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const FILE_ITEMS: TriggerItem[] = [
@@ -79,7 +93,7 @@ describe("core/tokens", () => {
     expect(serializeTokens(t3.tokens)).toBe("Check @src/app.ts now");
   });
 
-  it("deletes atomic mention, command, and paste tokens as a single indivisible unit", () => {
+  it("deletes atomic mention, command, and paste tokens backward as a single unit", () => {
     const mention: MentionToken = {
       id: "m1",
       kind: "mention",
@@ -123,6 +137,28 @@ describe("core/tokens", () => {
     expect(afterMentionDel.tokens).toHaveLength(0);
   });
 
+  it("deletes atomic tokens and surrogate pairs forward with deleteForward", () => {
+    const mention: MentionToken = {
+      id: "m1",
+      kind: "mention",
+      trigger: "@",
+      value: "src/app.ts",
+      label: "app.ts",
+    };
+    const s1 = insertText([], { tokenIndex: 0, offset: 0 }, "😀 ");
+    const s2 = insertToken(s1.tokens, s1.cursor, mention);
+    const s3 = insertText(s2.tokens, s2.cursor, " end");
+
+    // Offset 0 deletes surrogate pair 😀 cleanly
+    const d1 = deleteForward(s3.tokens, 0);
+    expect(getDisplayText(d1.tokens)).toBe(" @app.ts end");
+
+    // Offset 1 sits right before @app.ts and deletes entire mention atomically
+    const d2 = deleteForward(d1.tokens, 1);
+    expect(d2.deleted?.id).toBe("m1");
+    expect(getDisplayText(d2.tokens)).toBe("  end");
+  });
+
   it("deletes UTF-16 surrogate pairs cleanly in one backspace", () => {
     const s = insertText([], { tokenIndex: 0, offset: 0 }, "hi 😀");
     const del = deleteBackward(s.tokens, s.cursor);
@@ -152,7 +188,7 @@ describe("core/tokens", () => {
     expect(getDisplayText(removed)).toBe("Inspect:\n");
   });
 
-  it("maps cursor offsets accurately and reconciles surrounding edits without breaking chips", () => {
+  it("maps cursor offsets accurately, snaps outside chips, and anchors ambiguous @@app.ts edits to caret", () => {
     const mention: MentionToken = {
       id: "m1",
       kind: "mention",
@@ -168,6 +204,8 @@ describe("core/tokens", () => {
 
     const midCursor = getCursorFromTextOffset(s3.tokens, 4);
     expect(getCursorTextOffset(s3.tokens, midCursor)).toBe(4);
+    expect(snapOffsetOutsideAtomicToken(s3.tokens, 5, "nearest")).toBe(4);
+    expect(snapOffsetOutsideAtomicToken(s3.tokens, 9, "nearest")).toBe(11);
 
     // Edit text before the chip
     const edited = reconcileTextChange(s3.tokens, "Please fix @app.ts bug", 10);
@@ -175,6 +213,16 @@ describe("core/tokens", () => {
       true,
     );
     expect(serializeTokens(edited.tokens)).toBe("Please fix @src/app.ts bug");
+
+    // P0-4 regression: typing "@" at offset 0 before "@app.ts" ("@@app.ts", caret=1)
+    // must insert "@" BEFORE the chip rather than teleporting to "@app.ts@"
+    const chipOnly = insertToken([], { tokenIndex: 0, offset: 0 }, mention).tokens;
+    const typedBefore = reconcileTextChange(chipOnly, "@@app.ts", 1);
+    expect(typedBefore.tokens).toHaveLength(2);
+    expect(typedBefore.tokens[0]?.kind).toBe("text");
+    expect((typedBefore.tokens[0] as { text: string }).text).toBe("@");
+    expect(typedBefore.tokens[1]?.id).toBe("m1");
+    expect(serializeTokens(typedBefore.tokens)).toBe("@@src/app.ts");
   });
 });
 
@@ -224,7 +272,7 @@ describe("core/triggers", () => {
   });
 });
 
-describe("core/paste", () => {
+describe("core/paste & attachments", () => {
   it("classifies large JSON, Code, Log, and Pasted text payloads accurately", () => {
     const bigJson = JSON.stringify(
       { users: Array.from({ length: 15 }, (_, i) => ({ id: i, ok: true })) },
@@ -234,7 +282,8 @@ describe("core/paste", () => {
     const jsonRes = analyzePaste(bigJson);
     expect(jsonRes.shouldCollapse).toBe(true);
     expect(jsonRes.token?.pasteKind).toBe("JSON");
-    expect(jsonRes.token?.lines).toBe(countLines(bigJson));
+    expect(jsonRes.attachment?.kind).toBe("paste");
+    expect(jsonRes.attachment?.lineCount).toBe(countLines(bigJson));
 
     const bigCode = [
       "import { readFile } from 'node:fs/promises';",
@@ -250,7 +299,8 @@ describe("core/paste", () => {
 
     const bigLog = Array.from(
       { length: 14 },
-      (_, i) => `2026-12-04T10:00:${String(i).padStart(2, "0")}Z [ERROR] Request failed`,
+      (_, i) =>
+        `2026-12-04T10:00:${String(i).padStart(2, "0")}Z [ERROR] Request failed`,
     ).join("\n");
     const logRes = analyzePaste(bigLog);
     expect(logRes.shouldCollapse).toBe(true);
@@ -284,6 +334,103 @@ describe("core/paste", () => {
     expect(extracted[0]?.previewUrl).toBe("blob:mock-url");
     expect(extractFilesFromClipboard(null)).toEqual([]);
   });
+
+  it("detects synthetic image filenames in clipboard text/plain for dedupe", () => {
+    const files = [
+      { id: "a1", kind: "file" as const, name: "screenshot.png", type: "image/png", size: 10 },
+    ];
+    expect(shouldSkipSyntheticFilenamePaste("screenshot.png", files)).toBe(true);
+    expect(shouldSkipSyntheticFilenamePaste("/tmp/screenshot.png", files)).toBe(true);
+    expect(shouldSkipSyntheticFilenamePaste("real copied sentence", files)).toBe(false);
+  });
+
+  it("revokes blob preview URLs in removeAttachment, clear({ clearAttachments: true }), and destroy()", () => {
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, revokeObjectURL });
+
+    const engine = createPromptEngine();
+    engine.addAttachments([
+      {
+        id: "b1",
+        name: "one.png",
+        type: "image/png",
+        size: 10,
+        previewUrl: "blob:url-1",
+      },
+      {
+        id: "b2",
+        name: "two.png",
+        type: "image/png",
+        size: 10,
+        previewUrl: "blob:url-2",
+      },
+      {
+        id: "ext",
+        name: "remote.png",
+        type: "image/png",
+        size: 10,
+        previewUrl: "https://example.com/remote.png",
+      },
+    ]);
+
+    engine.removeAttachment("b1");
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:url-1");
+
+    engine.clear({ clearAttachments: true });
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:url-2");
+
+    // Also verify destroy() revokes active blob URLs without touching https:// URLs
+    engine.addAttachments([
+      {
+        id: "b3",
+        name: "three.png",
+        type: "image/png",
+        size: 10,
+        previewUrl: "blob:url-3",
+      },
+    ]);
+    engine.destroy();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:url-3");
+  });
+
+  it("validates accept, maxFileSize, and maxFiles and notifies onFileRejected", () => {
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, revokeObjectURL });
+
+    const onFileRejected = vi.fn<(rejected: RejectedFile[]) => void>();
+    const onFilesAdded = vi.fn();
+    const engine = createPromptEngine({
+      accept: "image/*,.md",
+      maxFileSize: 100,
+      maxFiles: 2,
+      onFileRejected,
+      onFilesAdded,
+    });
+
+    engine.addAttachments([
+      { id: "1", name: "a.png", type: "image/png", size: 50, previewUrl: "blob:ok1" },
+      { id: "2", name: "bad.exe", type: "application/x-msdownload", size: 20 },
+      { id: "3", name: "huge.png", type: "image/png", size: 500, previewUrl: "blob:huge" },
+      { id: "4", name: "notes.md", type: "text/markdown", size: 40 },
+      { id: "5", name: "extra.png", type: "image/png", size: 30, previewUrl: "blob:extra" },
+    ]);
+
+    expect(engine.getSnapshot().attachments.map((a) => a.id)).toEqual(["1", "4"]);
+    expect(onFilesAdded).toHaveBeenCalledTimes(1);
+    expect(onFileRejected).toHaveBeenCalledTimes(1);
+    const rejected = onFileRejected.mock.calls[0]![0];
+    expect(rejected.map((r) => r.reason)).toEqual([
+      "accept",
+      "maxFileSize",
+      "maxFiles",
+    ]);
+    // Rejected blob URLs were cleaned up
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:huge");
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:extra");
+  });
 });
 
 describe("core/history & engine", () => {
@@ -315,13 +462,41 @@ describe("core/history & engine", () => {
     expect(engine.getSnapshot().displayText).toBe("Hello ");
   });
 
-  it("PromptHistory preserves unsent draft when navigating up and back down", () => {
+  it("PromptHistory preserves unsent draft strings and structured PromptToken[] chips/pastes", () => {
     const history = new PromptHistory(50, ["first prompt", "second prompt"]);
     expect(history.navigateUp("unsent draft")).toBe("second prompt");
     expect(history.navigateUp("second prompt")).toBe("first prompt");
     expect(history.navigateDown()).toBe("second prompt");
     expect(history.navigateDown()).toBe("unsent draft");
     expect(history.navigateDown()).toBeNull();
+
+    // Structured token preservation in engine historyUp/historyDown
+    const engine = createPromptEngine({
+      triggers: DEFAULT_TRIGGERS,
+      pasteMode: "inline",
+      collapsePasteLines: 3,
+    });
+    engine.insertToken(
+      { kind: "mention", trigger: "@", value: "src/app.ts", label: "app.ts" },
+      { trailingSpace: true },
+    );
+    engine.paste("line1\nline2\nline3");
+    engine.submit();
+
+    // Start composing a new draft with its own collapsed paste and mention
+    engine.insertToken(
+      { kind: "mention", trigger: "@", value: "README.md", label: "README.md" },
+      { trailingSpace: true },
+    );
+    engine.paste("draft1\ndraft2\ndraft3");
+
+    expect(engine.historyUp()).toBe(true);
+    expect(engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "src/app.ts")).toBe(true);
+    expect(engine.getSnapshot().tokens.some((t) => t.kind === "paste" && t.text === "line1\nline2\nline3")).toBe(true);
+
+    expect(engine.historyDown()).toBe(true);
+    expect(engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "README.md")).toBe(true);
+    expect(engine.getSnapshot().tokens.some((t) => t.kind === "paste" && t.text === "draft1\ndraft2\ndraft3")).toBe(true);
   });
 
   it("guards against stale async trigger results when user types quickly", async () => {
@@ -358,10 +533,11 @@ describe("core/history & engine", () => {
     expect(engine.getSnapshot().triggerItems.map((i) => i.id)).toEqual(["new"]);
   });
 
-  it("submits structured payload with mentions, commands, expanded pastes, and attachments", () => {
+  it("submits structured payload with mentions, commands, expanded pastes, and attachments (inline mode)", () => {
     const onSubmit = vi.fn();
     const engine = createPromptEngine({
       triggers: DEFAULT_TRIGGERS,
+      pasteMode: "inline",
       collapsePasteLines: 3,
       onSubmit,
     });
@@ -386,9 +562,259 @@ describe("core/history & engine", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(engine.getSnapshot().isEmpty).toBe(true);
   });
+
+  it("guards double submit while async onSubmit is pending and restores tokens/attachments/undo on failure or false", async () => {
+    let rejectPromise!: (err: Error) => void;
+    let resolveFalse!: (val: boolean) => void;
+    let callCount = 0;
+
+    const engine = createPromptEngine({
+      onSubmit: () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<void>((_, rej) => {
+            rejectPromise = rej;
+          });
+        }
+        return new Promise<boolean>((res) => {
+          resolveFalse = res;
+        });
+      },
+    });
+
+    engine.insertText("Keep ");
+    engine.insertToken({
+      kind: "mention",
+      trigger: "@",
+      value: "src/app.ts",
+      label: "app.ts",
+    });
+    engine.addAttachments([
+      { id: "f1", name: "log.txt", type: "text/plain", size: 12 },
+    ]);
+
+    expect(engine.getSnapshot().canUndo).toBe(true);
+
+    const p1 = engine.submit();
+    expect(p1).not.toBeNull();
+    expect(engine.getSnapshot().isSubmitting).toBe(true);
+    expect(engine.getSnapshot().isEmpty).toBe(true);
+
+    // Concurrent double submit is ignored while in-flight
+    expect(engine.submit()).toBeNull();
+    expect(callCount).toBe(1);
+
+    // Rejecting async onSubmit restores exact tokens, attachments, and undo stack
+    rejectPromise(new Error("500 Internal Server Error"));
+    await waitFor(() => {
+      expect(engine.getSnapshot().isSubmitting).toBe(false);
+    });
+    expect(engine.getSnapshot().displayText).toBe("Keep @app.ts");
+    expect(engine.getSnapshot().attachments).toHaveLength(1);
+    expect(engine.getSnapshot().canUndo).toBe(true);
+
+    // Resolving to `false` also restores pre-submit state
+    const p2 = engine.submit();
+    expect(p2).not.toBeNull();
+    resolveFalse(false);
+    await waitFor(() => {
+      expect(engine.getSnapshot().isSubmitting).toBe(false);
+    });
+    expect(engine.getSnapshot().displayText).toBe("Keep @app.ts");
+    expect(engine.getSnapshot().attachments).toHaveLength(1);
+    expect(engine.getSnapshot().canUndo).toBe(true);
+
+    // Sync throw restores state cleanly
+    const throwingEngine = createPromptEngine({
+      onSubmit: () => {
+        throw new Error("sync boom");
+      },
+    });
+    throwingEngine.insertText("Important prompt");
+    expect(throwingEngine.submit()).toBeNull();
+    expect(throwingEngine.getSnapshot().displayText).toBe("Important prompt");
+  });
+
+  it("supports clearOnSubmit: false and clearOnSubmit: 'always'", async () => {
+    const keepEngine = createPromptEngine({
+      clearOnSubmit: false,
+      onSubmit: () => {},
+    });
+    keepEngine.insertText("Stay here");
+    expect(keepEngine.submit()?.text).toBe("Stay here");
+    expect(keepEngine.getSnapshot().displayText).toBe("Stay here");
+
+    const alwaysClearEngine = createPromptEngine({
+      clearOnSubmit: "always",
+      onSubmit: async () => false,
+    });
+    alwaysClearEngine.insertText("Clear anyway");
+    alwaysClearEngine.submit();
+    await Promise.resolve();
+    expect(alwaysClearEngine.getSnapshot().isEmpty).toBe(true);
+  });
+});
+
+describe("core/caret", () => {
+  it("measures caret coordinates cleanly and leaves no leaked mirror divs", () => {
+    const textarea = document.createElement("textarea");
+    textarea.value = "Hello @app";
+    document.body.appendChild(textarea);
+
+    const beforeCount = document.body.children.length;
+    const coords = getCaretCoordinates(textarea, 6);
+    const afterCount = document.body.children.length;
+
+    expect(afterCount).toBe(beforeCount);
+    expect(Number.isFinite(coords.top)).toBe(true);
+    expect(Number.isFinite(coords.left)).toBe(true);
+    expect(coords.height).toBeGreaterThan(0);
+
+    textarea.remove();
+  });
 });
 
 describe("react/PromptBox", () => {
+  it("does not infinite-loop when inline triggers arrays and inline callbacks are passed (P0-1)", () => {
+    let renderCount = 0;
+    function Harness() {
+      renderCount++;
+      const [submits, setSubmits] = useState(0);
+      return (
+        <PromptBox
+          triggers={[
+            {
+              char: "@",
+              items: [
+                { id: "1", label: "app.ts", value: "src/app.ts" },
+                { id: "2", label: "utils.ts", value: "src/utils.ts" },
+              ],
+            },
+            {
+              char: "/",
+              tokenKind: "command",
+              items: (q) =>
+                COMMAND_ITEMS.filter((c) => c.label.includes(q)),
+            },
+          ]}
+          onChange={() => {}}
+          onSubmit={() => {
+            setSubmits((n) => n + 1);
+          }}
+        >
+          <div data-testid="count">{submits}</div>
+          <PromptBox.Input aria-label="Inline triggers input" />
+          <PromptBox.Popover />
+        </PromptBox>
+      );
+    }
+
+    render(<Harness />);
+    expect(renderCount).toBeLessThanOrEqual(3);
+
+    const input = screen.getByLabelText("Inline triggers input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "/rev", selectionStart: 4 } });
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    expect(renderCount).toBeLessThan(15);
+  });
+
+  it("works reliably inside React <StrictMode> including async trigger providers (P0-2)", async () => {
+    const onSubmit = vi.fn();
+    const asyncProvider = vi.fn(async (q: string) => {
+      await Promise.resolve();
+      return FILE_ITEMS.filter((i) => i.label.includes(q));
+    });
+
+    render(
+      <StrictMode>
+        <PromptBox
+          triggers={[{ char: "@", items: asyncProvider }]}
+          onSubmit={onSubmit}
+        >
+          <PromptBox.Input aria-label="StrictMode Composer" />
+          <PromptBox.Popover />
+        </PromptBox>
+      </StrictMode>,
+    );
+
+    const input = screen.getByLabelText("StrictMode Composer") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "@app", selectionStart: 4 } });
+
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: /app\.ts/i })).toBeTruthy();
+    });
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("@app.ts ");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]?.[0].mentions[0]?.value).toBe("src/app.ts");
+  });
+
+  it("keeps merged ref callback stable across keystrokes without tearing down refs (P0-6)", () => {
+    const refCalls: Array<HTMLTextAreaElement | null> = [];
+    const userRef = (node: HTMLTextAreaElement | null) => {
+      refCalls.push(node);
+    };
+
+    render(
+      <PromptBox>
+        <PromptBox.Input ref={userRef} aria-label="Stable Ref Input" />
+      </PromptBox>,
+    );
+
+    expect(refCalls).toHaveLength(1);
+    expect(refCalls[0]).toBeInstanceOf(HTMLTextAreaElement);
+
+    const input = screen.getByLabelText("Stable Ref Input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "a", selectionStart: 1 } });
+    fireEvent.change(input, { target: { value: "ab", selectionStart: 2 } });
+    fireEvent.change(input, { target: { value: "abc", selectionStart: 3 } });
+
+    // Ref callback was never torn down (no null calls) or re-invoked on keystrokes
+    expect(refCalls).toHaveLength(1);
+  });
+
+  it("supports atomic ArrowLeft/ArrowRight/Delete and click snapping out of chips (P0-4)", () => {
+    render(
+      <PromptBox triggers={DEFAULT_TRIGGERS}>
+        <PromptBox.Input aria-label="Atomic Nav Composer" />
+        <PromptBox.Popover />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Atomic Nav Composer") as HTMLTextAreaElement;
+    input.focus();
+
+    fireEvent.change(input, { target: { value: "@app", selectionStart: 4 } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("@app.ts ");
+
+    // Move caret inside @app.ts via onSelect/onClick at offset 2 -> snaps to 0
+    input.setSelectionRange(2, 2);
+    fireEvent.click(input);
+    expect(input.selectionStart).toBe(0);
+
+    // ArrowRight from 0 jumps past entire "@app.ts" (to offset 7)
+    fireEvent.keyDown(input, { key: "ArrowRight" });
+    expect(input.selectionStart).toBe(7);
+
+    // ArrowLeft from 7 jumps back to 0 in one keypress
+    fireEvent.keyDown(input, { key: "ArrowLeft" });
+    expect(input.selectionStart).toBe(0);
+
+    // Typing @ at offset 0 inserts before chip instead of teleporting after it
+    fireEvent.change(input, { target: { value: "@@app.ts ", selectionStart: 1 } });
+    expect(input.value).toBe("@@app.ts ");
+
+    // Backspace that "@" then press Delete at offset 0 to delete @app.ts atomically
+    fireEvent.change(input, { target: { value: "@app.ts ", selectionStart: 0 } });
+    input.setSelectionRange(0, 0);
+    fireEvent.keyDown(input, { key: "Delete" });
+    expect(input.value).toBe(" ");
+  });
+
   it("suppresses Enter submit during IME/CJK composition and submits normally afterward", () => {
     const onSubmit = vi.fn();
     render(
@@ -400,30 +826,35 @@ describe("react/PromptBox", () => {
     const input = screen.getByLabelText("Prompt input") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "nihon", selectionStart: 5 } });
 
-    // Start IME composition
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
     expect(onSubmit).not.toHaveBeenCalled();
 
-    // Safari fires compositionEnd just before confirming keydown Enter
-    fireEvent.compositionEnd(input, { target: { value: "日本", selectionStart: 2 } });
+    fireEvent.compositionEnd(input, {
+      target: { value: "日本", selectionStart: 2 },
+    });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
 
-    // After composition settles, Enter submits cleanly
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 200);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0]?.[0].text).toBe("日本");
   });
 
-  it("supports keyboard trigger navigation, ARIA attributes, selection, and Escape dismiss", () => {
+  it("supports keyboard trigger navigation, hover sync, scrollIntoView, outside click dismiss, and portal", () => {
     const onSubmit = vi.fn();
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+
     render(
-      <PromptBox triggers={DEFAULT_TRIGGERS} onSubmit={onSubmit}>
-        <PromptBox.Input aria-label="Composer" />
-        <PromptBox.Popover />
-      </PromptBox>,
+      <div>
+        <button type="button">Outside target</button>
+        <PromptBox triggers={DEFAULT_TRIGGERS} onSubmit={onSubmit}>
+          <PromptBox.Input aria-label="Composer" />
+          <PromptBox.Popover portal />
+        </PromptBox>
+      </div>,
     );
 
     const input = screen.getByLabelText("Composer") as HTMLTextAreaElement;
@@ -432,30 +863,36 @@ describe("react/PromptBox", () => {
 
     fireEvent.change(input, { target: { value: "Check @a", selectionStart: 8 } });
     const listbox = screen.getByRole("listbox");
+    expect(listbox.parentElement).toBe(document.body);
     expect(listbox.getAttribute("data-open")).toBe("true");
     expect(input.getAttribute("aria-expanded")).toBe("true");
 
-    const options = screen.getAllByRole("option");
-    expect(options[0]?.getAttribute("data-active")).toBe("true");
-    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
-
-    // ArrowDown moves selection to second option, Enter inserts chip (does NOT submit!)
+    // ArrowDown moves selection & triggers scrollIntoView({ block: 'nearest' })
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(screen.getAllByRole("option")[1]?.getAttribute("data-active")).toBe(
+      "true",
+    );
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+    // Hovering option 0 via mouseMove syncs active index back to 0
+    fireEvent.mouseMove(screen.getAllByRole("option")[0]!);
+    expect(screen.getAllByRole("option")[0]?.getAttribute("data-active")).toBe(
       "true",
     );
 
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(input.value).toContain("@");
 
-    // Typing slash opens command popover; Escape dismisses it
+    // Opening again then clicking outside dismisses popover
     fireEvent.change(input, {
-      target: { value: `${input.value}/rev`, selectionStart: input.value.length + 4 },
+      target: {
+        value: `${input.value}/rev`,
+        selectionStart: input.value.length + 4,
+      },
     });
     expect(screen.getByRole("listbox")).toBeTruthy();
-    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Outside target" }));
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
@@ -474,13 +911,11 @@ describe("react/PromptBox", () => {
     fireEvent.keyDown(input, { key: "Tab" });
 
     expect(input.value).toBe("@app.ts ");
-    // Backspace trailing space, then atomic Backspace over @app.ts chip
     fireEvent.change(input, { target: { value: "@app.ts", selectionStart: 7 } });
     input.setSelectionRange(7, 7);
     fireEvent.keyDown(input, { key: "Backspace" });
     expect(input.value).toBe("");
 
-    // Cmd+Z restores @app.ts as an actual MentionToken
     fireEvent.keyDown(input, { key: "z", metaKey: true });
     expect(input.value).toBe("@app.ts");
 
@@ -490,9 +925,65 @@ describe("react/PromptBox", () => {
     expect(submitted?.mentions[0]?.value).toBe("src/app.ts");
   });
 
-  it("collapses pasted JSON into a chip, expands it on click, and handles file drops", () => {
+  it("uses clean tray PasteAttachment by default with Preview/Expand/Remove and expands into text", () => {
+    const onSubmit = vi.fn<(payload: PromptSubmitPayload) => void>();
     render(
-      <PromptBox triggers={DEFAULT_TRIGGERS} collapsePasteLines={4}>
+      <PromptBox collapsePasteLines={4} onSubmit={onSubmit}>
+        <PromptBox.Attachments />
+        <PromptBox.Input aria-label="Tray Composer" />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Tray Composer") as HTMLTextAreaElement;
+    const jsonPayload = '{\n  "ok": true,\n  "count": 42,\n  "items": []\n}';
+
+    fireEvent.paste(input, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? jsonPayload : ""),
+        files: [],
+      },
+    });
+
+    // No raw [JSON · 5 lines] clutter inside textarea in default tray mode
+    expect(input.value).toBe("");
+    const chip = screen.getByText("JSON · 5 lines").closest("[data-token-kind]");
+    expect(chip?.getAttribute("data-token-kind")).toBe("paste");
+    expect(chip?.getAttribute("data-paste-kind")).toBe("JSON");
+
+    // Preview button toggles <pre> content
+    fireEvent.click(screen.getByRole("button", { name: /Preview JSON/i }));
+    expect(document.querySelector('[data-paste-preview="true"]')?.textContent).toBe(
+      jsonPayload,
+    );
+
+    // Submitting with tray paste sends full text & pastes array
+    fireEvent.change(input, { target: { value: "Analyze:", selectionStart: 8 } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]?.[0].pastes).toHaveLength(1);
+    expect(onSubmit.mock.calls[0]?.[0].text).toContain(jsonPayload);
+
+    // Paste again & click Expand to unwrap into textarea
+    fireEvent.paste(input, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? jsonPayload : ""),
+        files: [],
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Expand JSON/i }));
+    expect(input.value).toBe(jsonPayload);
+  });
+
+  it("collapses pasted JSON into an inline chip when pasteMode='inline' and handles file drops + thumbnails", () => {
+    const createObjectURL = vi.fn(() => "blob:thumb-1");
+    vi.stubGlobal("URL", { ...URL, createObjectURL });
+
+    render(
+      <PromptBox
+        triggers={DEFAULT_TRIGGERS}
+        pasteMode="inline"
+        collapsePasteLines={4}
+      >
         <PromptBox.Attachments />
         <PromptBox.Input aria-label="Composer" />
       </PromptBox>,
@@ -517,14 +1008,159 @@ describe("react/PromptBox", () => {
     fireEvent.click(screen.getByRole("button", { name: /Expand/i }));
     expect(input.value).toBe(jsonPayload);
 
-    // Drop a file onto root
-    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    // Drop an image file onto root -> thumbnail <img> is rendered
+    const imgFile = new File(["img"], "preview.png", { type: "image/png" });
     fireEvent.drop(input.parentElement!, {
       dataTransfer: {
-        files: { length: 1, item: (i: number) => (i === 0 ? file : null) },
+        files: { length: 1, item: (i: number) => (i === 0 ? imgFile : null) },
       },
     });
-    expect(screen.getByText("notes.txt")).toBeTruthy();
+    const imgEl = screen.getByAltText("preview.png") as HTMLImageElement;
+    expect(imgEl.tagName).toBe("IMG");
+    expect(imgEl.src).toContain("blob:thumb-1");
+  });
+
+  it("dedupes clipboard paste when an image File arrives with synthetic filename text/plain", () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:shot") });
+
+    render(
+      <PromptBox>
+        <PromptBox.Attachments />
+        <PromptBox.Input aria-label="Dedupe Composer" />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Dedupe Composer") as HTMLTextAreaElement;
+    const img = new File(["png"], "screenshot.png", { type: "image/png" });
+
+    fireEvent.paste(input, {
+      clipboardData: {
+        files: { length: 1, item: (i: number) => (i === 0 ? img : null) },
+        getData: (type: string) =>
+          type === "text/plain" ? "screenshot.png" : "",
+      },
+    });
+
+    expect(input.value).toBe("");
+    expect(screen.getByAltText("screenshot.png")).toBeTruthy();
+  });
+
+  it("renders HighlightOverlay pill marks synced with getTokenSpans and scroll", () => {
+    render(
+      <PromptBox triggers={DEFAULT_TRIGGERS}>
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay data-testid="overlay" />
+          <PromptBox.Input aria-label="Overlay Composer" />
+        </div>
+        <PromptBox.Popover />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Overlay Composer") as HTMLTextAreaElement;
+    const overlay = screen.getByTestId("overlay");
+
+    fireEvent.change(input, { target: { value: "Fix @app", selectionStart: 8 } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.change(input, {
+      target: { value: "Fix @app.ts /rev", selectionStart: 16 },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    const mentionMark = overlay.querySelector('[data-token-kind="mention"]');
+    const commandMark = overlay.querySelector('[data-token-kind="command"]');
+    expect(mentionMark?.textContent).toBe("@app.ts");
+    expect(commandMark?.textContent).toBe("/review");
+
+    // Scroll syncing
+    Object.defineProperty(input, "scrollTop", { value: 42, configurable: true });
+    fireEvent.scroll(input);
+    expect(overlay.scrollTop).toBe(42);
+  });
+
+  it("auto-resizes PromptBox.Input between minRows and maxRows", () => {
+    const getComputedStyleSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation(
+        () =>
+          ({
+            fontSize: "16px",
+            lineHeight: "20px",
+            paddingTop: "4px",
+            paddingBottom: "4px",
+            borderTopWidth: "1px",
+            borderBottomWidth: "1px",
+            boxSizing: "border-box",
+          }) as CSSStyleDeclaration,
+      );
+
+    const { rerender } = render(
+      <PromptBox>
+        <PromptBox.Input aria-label="AutoResize" minRows={2} maxRows={4} />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("AutoResize") as HTMLTextAreaElement;
+    // minHeight = 2 * 20 + 8 + 2 = 50px, maxHeight = 4 * 20 + 8 + 2 = 90px
+    expect(input.style.height).toBe("50px");
+    expect(input.style.overflowY).toBe("hidden");
+
+    Object.defineProperty(input, "scrollHeight", {
+      value: 140,
+      configurable: true,
+    });
+    fireEvent.change(input, {
+      target: { value: "a\nb\nc\nd\ne\nf", selectionStart: 11 },
+    });
+    rerender(
+      <PromptBox>
+        <PromptBox.Input aria-label="AutoResize" minRows={2} maxRows={4} />
+      </PromptBox>,
+    );
+    expect(input.style.height).toBe("90px");
+    expect(input.style.overflowY).toBe("auto");
+
+    getComputedStyleSpy.mockRestore();
+  });
+
+  it("supports controlled value, defaultValue, disabled, and readOnly modes", () => {
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <PromptBox value="Controlled" onSubmit={onSubmit} disabled>
+        <PromptBox.Input aria-label="Controlled Input" />
+        <PromptBox.Trigger char="@">@</PromptBox.Trigger>
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Controlled Input") as HTMLTextAreaElement;
+    expect(input.value).toBe("Controlled");
+    expect(input.disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "@" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(
+      <PromptBox value="Updated" onSubmit={onSubmit} readOnly>
+        <PromptBox.Input aria-label="Controlled Input" />
+        <PromptBox.Trigger char="@">@</PromptBox.Trigger>
+      </PromptBox>,
+    );
+    expect(input.value).toBe("Updated");
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(true);
+
+    const refBox = createRef<HTMLDivElement>();
+    render(
+      <PromptBox ref={refBox} defaultValue="Uncontrolled seed">
+        <PromptBox.Input aria-label="DefaultVal Input" />
+      </PromptBox>,
+    );
+    expect(
+      (screen.getByLabelText("DefaultVal Input") as HTMLTextAreaElement).value,
+    ).toBe("Uncontrolled seed");
+    expect(refBox.current).toBeInstanceOf(HTMLDivElement);
   });
 
   it("navigates submitted prompt history with ArrowUp/ArrowDown while keeping unsent draft", () => {
@@ -557,15 +1193,19 @@ describe("react/PromptBox", () => {
     const ssrHtml = renderToString(
       <PromptBox initialValue="Hello SSR" triggers={DEFAULT_TRIGGERS}>
         <PromptBox.Attachments />
-        <PromptBox.Input aria-label="SSR Composer" />
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay />
+          <PromptBox.Input aria-label="SSR Composer" />
+        </div>
         <PromptBox.Trigger char="@">Mention</PromptBox.Trigger>
-        <PromptBox.Popover />
+        <PromptBox.Popover portal />
       </PromptBox>,
     );
 
     expect(ssrHtml).toContain("Hello SSR");
     expect(ssrHtml).toContain('role="combobox"');
     expect(ssrHtml).toContain('data-empty="false"');
+    expect(ssrHtml).toContain('data-highlight-overlay="true"');
     expect(errorSpy).not.toHaveBeenCalled();
 
     render(
@@ -576,7 +1216,9 @@ describe("react/PromptBox", () => {
       </PromptBox>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Mention" }));
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Mention" }));
+    });
     await waitFor(() => {
       expect(screen.getByRole("listbox")).toBeTruthy();
     });

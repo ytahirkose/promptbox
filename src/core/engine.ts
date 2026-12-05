@@ -1,6 +1,7 @@
 import type {
   CommandToken,
   MentionToken,
+  PasteAttachment,
   PasteToken,
   PromptAttachment,
   PromptBoxOptions,
@@ -8,15 +9,25 @@ import type {
   PromptSubmitPayload,
   PromptToken,
   TokenCursor,
+  TriggerConfig,
   TriggerItem,
   TriggerMatch,
 } from "../types.js";
 import { PromptHistory, UndoStack } from "./history.js";
-import { analyzePaste } from "./paste.js";
 import {
+  analyzePaste,
+  isFileAttachment,
+  isPasteAttachment,
+  pasteAttachmentToToken,
+  revokeAttachmentPreviewUrl,
+  validateAttachments,
+} from "./paste.js";
+import {
+  cloneTokens,
   createId,
   createTextToken,
   deleteBackward,
+  deleteForward,
   expandPasteToken,
   getCursorFromTextOffset,
   getCursorTextOffset,
@@ -25,6 +36,7 @@ import {
   insertText,
   insertToken,
   isCursorAfterAtomicToken,
+  isCursorBeforeAtomicToken,
   normalizeTokens,
   reconcileTextChange,
   removeToken,
@@ -35,6 +47,7 @@ import { detectActiveTrigger, fuzzyFilterItems } from "./triggers.js";
 interface EditorSnapshot {
   tokens: PromptToken[];
   cursor: TokenCursor;
+  pasteAttachments: PasteAttachment[];
 }
 
 function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
@@ -46,10 +59,133 @@ function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
   );
 }
 
+function areTriggerItemsEquivalent(
+  a: readonly TriggerItem[],
+  b: readonly TriggerItem[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ia = a[i]!;
+    const ib = b[i]!;
+    if (
+      ia.id !== ib.id ||
+      ia.label !== ib.label ||
+      ia.value !== ib.value ||
+      ia.description !== ib.description ||
+      ia.kind !== ib.kind ||
+      ia.icon !== ib.icon
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areTriggersEquivalent(
+  prev: readonly TriggerConfig[] | undefined,
+  next: readonly TriggerConfig[] | undefined,
+): boolean {
+  if (prev === next) return true;
+  const a = prev ?? [];
+  const b = next ?? [];
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ta = a[i]!;
+    const tb = b[i]!;
+    if (
+      ta.char !== tb.char ||
+      ta.tokenKind !== tb.tokenKind ||
+      Boolean(ta.allowSpaces) !== Boolean(tb.allowSpaces) ||
+      (ta.minQueryLength ?? 0) !== (tb.minQueryLength ?? 0) ||
+      (ta.maxResults ?? 8) !== (tb.maxResults ?? 8) ||
+      (ta.insertTrailingSpace ?? true) !== (tb.insertTrailingSpace ?? true)
+    ) {
+      return false;
+    }
+    const aIsArray = Array.isArray(ta.items);
+    const bIsArray = Array.isArray(tb.items);
+    if (aIsArray !== bIsArray) return false;
+    if (aIsArray && bIsArray) {
+      if (
+        !areTriggerItemsEquivalent(
+          ta.items as readonly TriggerItem[],
+          tb.items as readonly TriggerItem[],
+        )
+      ) {
+        return false;
+      }
+    }
+    // Inline item provider functions are treated as equivalent by config shape
+    // so re-renders never trigger infinite update loops.
+  }
+  return true;
+}
+
+function areTriggersMatchEqual(
+  a: TriggerMatch | null,
+  b: TriggerMatch | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.char === b.char &&
+    a.query === b.query &&
+    a.startOffset === b.startOffset &&
+    a.endOffset === b.endOffset &&
+    a.trigger.char === b.trigger.char
+  );
+}
+
+function areSnapshotsEqual(a: PromptEngineState, b: PromptEngineState): boolean {
+  if (
+    a.displayText !== b.displayText ||
+    a.serializedText !== b.serializedText ||
+    a.cursorOffset !== b.cursorOffset ||
+    a.cursor.tokenIndex !== b.cursor.tokenIndex ||
+    a.cursor.offset !== b.cursor.offset ||
+    a.isEmpty !== b.isEmpty ||
+    a.isSubmitting !== b.isSubmitting ||
+    a.disabled !== b.disabled ||
+    a.readOnly !== b.readOnly ||
+    a.triggerLoading !== b.triggerLoading ||
+    a.activeItemIndex !== b.activeItemIndex ||
+    a.canUndo !== b.canUndo ||
+    a.canRedo !== b.canRedo ||
+    a.historyIndex !== b.historyIndex
+  ) {
+    return false;
+  }
+  if (!areTriggersMatchEqual(a.activeTrigger, b.activeTrigger)) {
+    return false;
+  }
+  if (a.tokens.length !== b.tokens.length) return false;
+  for (let i = 0; i < a.tokens.length; i++) {
+    if (a.tokens[i] !== b.tokens[i]) return false;
+  }
+  if (a.triggerItems.length !== b.triggerItems.length) return false;
+  for (let i = 0; i < a.triggerItems.length; i++) {
+    if (a.triggerItems[i] !== b.triggerItems[i]) return false;
+  }
+  if (a.attachments.length !== b.attachments.length) return false;
+  for (let i = 0; i < a.attachments.length; i++) {
+    if (a.attachments[i] !== b.attachments[i]) return false;
+  }
+  return true;
+}
+
+function cloneEditorSnapshot(snap: EditorSnapshot): EditorSnapshot {
+  return {
+    tokens: cloneTokens(snap.tokens),
+    cursor: { ...snap.cursor },
+    pasteAttachments: snap.pasteAttachments.map((p) => ({ ...p })),
+  };
+}
+
 /**
  * Framework-agnostic prompt composer engine coordinating the linear token stream,
- * smart paste-collapse, boundary-safe triggers, async stale-guarded search,
- * undo/redo snapshots, terminal prompt history, and file attachments.
+ * smart paste-collapse (tray or inline), boundary-safe triggers, async stale-guarded
+ * search, undo/redo snapshots, structured token prompt history, and validated file attachments.
  */
 export class PromptEngine {
   private options: PromptBoxOptions;
@@ -61,6 +197,8 @@ export class PromptEngine {
   private triggerLoading = false;
   private activeItemIndex = 0;
   private suppressedTriggerKey: string | null = null;
+  private isSubmitting = false;
+  private abortedWhileActive = false;
 
   private readonly undoStack: UndoStack<EditorSnapshot>;
   private readonly promptHistory: PromptHistory;
@@ -79,10 +217,15 @@ export class PromptEngine {
       options.initialHistory,
     );
 
+    const seedValue =
+      options.value !== undefined
+        ? options.value
+        : (options.initialValue ?? options.defaultValue);
+
     if (options.initialTokens && options.initialTokens.length > 0) {
       this.tokens = normalizeTokens(options.initialTokens);
-    } else if (options.initialValue && options.initialValue.length > 0) {
-      this.tokens = [createTextToken(options.initialValue)];
+    } else if (seedValue && seedValue.length > 0) {
+      this.tokens = [createTextToken(seedValue)];
     } else {
       this.tokens = [];
     }
@@ -111,9 +254,12 @@ export class PromptEngine {
     return this.options;
   }
 
-  /** Update engine options without resetting editor state. */
+  /** Update engine options without resetting editor state or causing spurious commits. */
   updateOptions(nextOptions: Partial<PromptBoxOptions>): void {
     const prevTriggers = this.options.triggers;
+    const prevDisabled = Boolean(this.options.disabled);
+    const prevReadOnly = Boolean(this.options.readOnly);
+
     this.options = { ...this.options, ...nextOptions };
 
     if (nextOptions.maxUndoStack !== undefined) {
@@ -122,14 +268,66 @@ export class PromptEngine {
     if (nextOptions.maxHistory !== undefined) {
       this.promptHistory.setMaxSize(nextOptions.maxHistory);
     }
-    if (nextOptions.triggers !== undefined && nextOptions.triggers !== prevTriggers) {
+
+    let needsEvaluate = false;
+    let needsCommit = false;
+
+    if (nextOptions.value !== undefined) {
+      const currentSerialized = serializeTokens(this.tokens);
+      const currentDisplay = getDisplayText(this.tokens);
+      if (
+        nextOptions.value !== currentSerialized &&
+        nextOptions.value !== currentDisplay
+      ) {
+        this.tokens =
+          nextOptions.value.length > 0 ? [createTextToken(nextOptions.value)] : [];
+        this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
+        needsEvaluate = true;
+        needsCommit = true;
+      }
+    }
+
+    const nextDisabled = Boolean(this.options.disabled);
+    const nextReadOnly = Boolean(this.options.readOnly);
+    if (nextDisabled !== prevDisabled || nextReadOnly !== prevReadOnly) {
+      if (nextDisabled && this.activeTrigger) {
+        this.abortSearch();
+        this.activeTrigger = null;
+        this.triggerItems = [];
+        this.triggerLoading = false;
+        this.activeItemIndex = 0;
+      }
+      needsCommit = true;
+    }
+
+    if (
+      nextOptions.triggers !== undefined &&
+      !areTriggersEquivalent(prevTriggers, nextOptions.triggers)
+    ) {
+      needsEvaluate = true;
+      needsCommit = true;
+    } else if (this.activeTrigger && nextOptions.triggers) {
+      // Keep activeTrigger's config reference fresh without forcing re-evaluation
+      const matching = nextOptions.triggers.find(
+        (t) => t.char === this.activeTrigger?.char,
+      );
+      if (matching) {
+        this.activeTrigger = { ...this.activeTrigger, trigger: matching };
+      }
+    }
+
+    if (needsEvaluate) {
       this.evaluateTrigger(true);
+    }
+    if (needsCommit) {
       this.commit();
     }
   }
 
   /** Reconcile a full display-text change (e.g. from a controlled `<textarea>`). */
   setText(nextDisplayText: string, selectionOffset = nextDisplayText.length): void {
+    if (this.options.disabled || this.options.readOnly) return;
+
     const prevDisplay = getDisplayText(this.tokens);
     if (prevDisplay === nextDisplayText) {
       this.setCursorOffset(selectionOffset);
@@ -170,8 +368,14 @@ export class PromptEngine {
     return isCursorAfterAtomicToken(this.tokens, this.cursor);
   }
 
+  /** Check whether the cursor currently sits immediately before an atomic token. */
+  isBeforeAtomicBoundary(): boolean {
+    return isCursorBeforeAtomicToken(this.tokens, this.cursor);
+  }
+
   /** Insert plain text at the current cursor position. */
   insertText(text: string): void {
+    if (this.options.disabled || this.options.readOnly) return;
     if (text.length === 0) return;
     this.pushUndoSnapshot();
     const result = insertText(this.tokens, this.cursor, text);
@@ -192,6 +396,7 @@ export class PromptEngine {
       | PasteToken,
     options?: { trailingSpace?: boolean },
   ): void {
+    if (this.options.disabled || this.options.readOnly) return;
     this.pushUndoSnapshot();
     const fullToken: PromptToken =
       "id" in token && token.id
@@ -207,6 +412,7 @@ export class PromptEngine {
 
   /** Insert a trigger character at the cursor (adding a separating space if needed). */
   openTrigger(char: string): void {
+    if (this.options.disabled || this.options.readOnly) return;
     const offset = getCursorTextOffset(this.tokens, this.cursor);
     const before = getDisplayText(this.tokens).slice(0, offset);
     const needsSpace = before.length > 0 && !/\s$/.test(before);
@@ -216,6 +422,7 @@ export class PromptEngine {
 
   /** Replace the active trigger query with a selected `TriggerItem` chip. */
   selectTriggerItem(item: TriggerItem): void {
+    if (this.options.disabled || this.options.readOnly) return;
     const match = this.activeTrigger;
     if (!match) return;
 
@@ -276,8 +483,18 @@ export class PromptEngine {
     this.commit();
   }
 
+  /** Directly set the highlighted popover item index (e.g. on pointer hover). */
+  setActiveItemIndex(index: number): void {
+    if (this.triggerItems.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, this.triggerItems.length - 1));
+    if (clamped === this.activeItemIndex) return;
+    this.activeItemIndex = clamped;
+    this.commit();
+  }
+
   /** Delete one character or one entire atomic chip token backward. */
   deleteBackward(): boolean {
+    if (this.options.disabled || this.options.readOnly) return false;
     if (
       this.tokens.length === 0 ||
       getCursorTextOffset(this.tokens, this.cursor) === 0
@@ -295,10 +512,35 @@ export class PromptEngine {
     return true;
   }
 
+  /** Delete one character or one entire atomic chip token forward. */
+  deleteForward(): boolean {
+    if (this.options.disabled || this.options.readOnly) return false;
+    const totalLen = getDisplayText(this.tokens).length;
+    if (
+      this.tokens.length === 0 ||
+      getCursorTextOffset(this.tokens, this.cursor) >= totalLen
+    ) {
+      return false;
+    }
+
+    this.pushUndoSnapshot();
+    const result = deleteForward(this.tokens, this.cursor);
+    this.tokens = result.tokens;
+    this.cursor = result.cursor;
+    this.promptHistory.resetNavigation();
+    this.evaluateTrigger();
+    this.commit(true);
+    return true;
+  }
+
   /** Remove an atomic token by its `id`. */
   removeToken(tokenId: string): void {
+    if (this.options.disabled || this.options.readOnly) return;
     const next = removeToken(this.tokens, tokenId);
-    if (next.length === this.tokens.length && next.every((t, i) => t === this.tokens[i])) {
+    if (
+      next.length === this.tokens.length &&
+      next.every((t, i) => t === this.tokens[i])
+    ) {
       return;
     }
     this.pushUndoSnapshot();
@@ -312,26 +554,53 @@ export class PromptEngine {
     this.commit(true);
   }
 
-  /** Expand a collapsed `PasteToken` back into editable plain text. */
-  expandPaste(tokenId: string): void {
-    const target = this.tokens.find((t) => t.kind === "paste" && t.id === tokenId);
-    if (!target) return;
+  /**
+   * Expand a collapsed `PasteToken` (inline mode) or `PasteAttachment` (tray mode)
+   * back into editable plain text inside the editor.
+   */
+  expandPaste(id: string): void {
+    if (this.options.disabled || this.options.readOnly) return;
+
+    const inlineTarget = this.tokens.find(
+      (t) => t.kind === "paste" && t.id === id,
+    );
+    if (inlineTarget) {
+      this.pushUndoSnapshot();
+      this.tokens = expandPasteToken(this.tokens, id);
+      this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
+      this.evaluateTrigger();
+      this.commit(true);
+      return;
+    }
+
+    const trayTarget = this.attachments.find(
+      (a): a is PasteAttachment => isPasteAttachment(a) && a.id === id,
+    );
+    if (!trayTarget) return;
 
     this.pushUndoSnapshot();
-    this.tokens = expandPasteToken(this.tokens, tokenId);
-    this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
+    this.attachments = this.attachments.filter((a) => a.id !== id);
+    const inserted = insertText(this.tokens, this.cursor, trayTarget.content);
+    this.tokens = inserted.tokens;
+    this.cursor = inserted.cursor;
+    this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
   }
 
   /**
    * Process pasted plain text through Smart Paste-Collapse, replacing any
-   * active selection range if provided.
+   * active selection range if provided. In default `"tray"` mode, large pastes
+   * become `PasteAttachment` entries; in `"inline"` mode, they become `PasteToken` chips.
    */
   paste(
     rawText: string,
     selectionRange?: { start: number; end: number },
-  ): { collapsed: boolean; token?: PasteToken } {
+  ): { collapsed: boolean; token?: PasteToken; attachment?: PasteAttachment } {
+    if (this.options.disabled || this.options.readOnly) {
+      return { collapsed: false };
+    }
+
     const analysis = analyzePaste(rawText, {
       collapsePaste: this.options.collapsePaste,
       collapsePasteLines: this.options.collapsePasteLines,
@@ -344,6 +613,7 @@ export class PromptEngine {
 
     this.pushUndoSnapshot();
 
+    let rangeModified = false;
     if (selectionRange && selectionRange.start !== selectionRange.end) {
       const display = getDisplayText(this.tokens);
       const start = Math.max(0, Math.min(selectionRange.start, display.length));
@@ -352,18 +622,36 @@ export class PromptEngine {
       const reconciled = reconcileTextChange(this.tokens, cleared, start);
       this.tokens = reconciled.tokens;
       this.cursor = reconciled.cursor;
+      rangeModified = true;
     } else if (selectionRange) {
       this.cursor = getCursorFromTextOffset(this.tokens, selectionRange.start);
     }
 
-    if (analysis.shouldCollapse && analysis.token) {
+    if (analysis.shouldCollapse && analysis.token && analysis.attachment) {
+      const mode = this.options.pasteMode ?? "tray";
+      if (mode === "tray") {
+        this.attachments = [...this.attachments, analysis.attachment];
+        this.promptHistory.resetNavigation();
+        this.evaluateTrigger();
+        this.commit(rangeModified);
+        return {
+          collapsed: true,
+          token: analysis.token,
+          attachment: analysis.attachment,
+        };
+      }
+
       const inserted = insertToken(this.tokens, this.cursor, analysis.token);
       this.tokens = inserted.tokens;
       this.cursor = inserted.cursor;
       this.promptHistory.resetNavigation();
       this.evaluateTrigger();
       this.commit(true);
-      return { collapsed: true, token: analysis.token };
+      return {
+        collapsed: true,
+        token: analysis.token,
+        attachment: analysis.attachment,
+      };
     }
 
     const inserted = insertText(this.tokens, this.cursor, analysis.text);
@@ -375,38 +663,62 @@ export class PromptEngine {
     return { collapsed: false };
   }
 
-  /** Add file or image attachments to the composer. */
+  /** Validate and add file or paste attachments to the composer. */
   addAttachments(items: readonly PromptAttachment[]): void {
+    if (this.options.disabled || this.options.readOnly) return;
     if (items.length === 0) return;
-    this.attachments = [...this.attachments, ...items];
-    this.commit();
-    this.options.onFilesAdded?.([...items]);
+
+    const { accepted, rejected } = validateAttachments(items, this.attachments, {
+      maxFiles: this.options.maxFiles,
+      maxFileSize: this.options.maxFileSize,
+      accept: this.options.accept,
+    });
+
+    if (accepted.length > 0) {
+      this.attachments = [...this.attachments, ...accepted];
+      this.commit();
+      const acceptedFiles = accepted.filter(isFileAttachment);
+      if (acceptedFiles.length > 0) {
+        this.options.onFilesAdded?.(acceptedFiles);
+      }
+    }
+
+    if (rejected.length > 0) {
+      this.options.onFileRejected?.(rejected);
+    }
   }
 
-  /** Remove an attachment by `id` (revoking any created blob preview URL). */
+  /** Remove an attachment by `id` (revoking any created `blob:` preview URL). */
   removeAttachment(id: string): void {
+    if (this.options.disabled || this.options.readOnly) return;
     const target = this.attachments.find((a) => a.id === id);
     if (!target) return;
-    if (
-      target.previewUrl &&
-      typeof URL !== "undefined" &&
-      typeof URL.revokeObjectURL === "function"
-    ) {
-      URL.revokeObjectURL(target.previewUrl);
+
+    if (isPasteAttachment(target)) {
+      this.pushUndoSnapshot();
+    } else {
+      revokeAttachmentPreviewUrl(target);
     }
+
     this.attachments = this.attachments.filter((a) => a.id !== id);
     this.commit();
   }
 
   /** Undo the most recent edit, restoring deleted chips or collapsed pastes. */
   undo(): boolean {
+    if (this.options.disabled || this.options.readOnly) return false;
     const prev = this.undoStack.undo({
-      tokens: this.tokens,
-      cursor: this.cursor,
+      tokens: cloneTokens(this.tokens),
+      cursor: { ...this.cursor },
+      pasteAttachments: this.attachments
+        .filter(isPasteAttachment)
+        .map((p) => ({ ...p })),
     });
     if (!prev) return false;
-    this.tokens = prev.tokens;
-    this.cursor = prev.cursor;
+    this.tokens = cloneTokens(prev.tokens);
+    this.cursor = { ...prev.cursor };
+    const files = this.attachments.filter(isFileAttachment);
+    this.attachments = [...files, ...prev.pasteAttachments.map((p) => ({ ...p }))];
     this.evaluateTrigger();
     this.commit(true);
     return true;
@@ -414,49 +726,60 @@ export class PromptEngine {
 
   /** Redo a previously undone edit. */
   redo(): boolean {
+    if (this.options.disabled || this.options.readOnly) return false;
     const next = this.undoStack.redo({
-      tokens: this.tokens,
-      cursor: this.cursor,
+      tokens: cloneTokens(this.tokens),
+      cursor: { ...this.cursor },
+      pasteAttachments: this.attachments
+        .filter(isPasteAttachment)
+        .map((p) => ({ ...p })),
     });
     if (!next) return false;
-    this.tokens = next.tokens;
-    this.cursor = next.cursor;
+    this.tokens = cloneTokens(next.tokens);
+    this.cursor = { ...next.cursor };
+    const files = this.attachments.filter(isFileAttachment);
+    this.attachments = [...files, ...next.pasteAttachments.map((p) => ({ ...p }))];
     this.evaluateTrigger();
     this.commit(true);
     return true;
   }
 
-  /** Navigate backward through submitted prompt history (preserving current draft). */
+  /** Navigate backward through submitted prompt history (preserving current structured draft). */
   historyUp(): boolean {
-    const current = getDisplayText(this.tokens);
-    const entry = this.promptHistory.navigateUp(current);
+    if (this.options.disabled || this.options.readOnly) return false;
+    const entry = this.promptHistory.navigateUpTokens(this.tokens);
     if (entry === null) return false;
-    this.tokens = entry.length > 0 ? [createTextToken(entry)] : [];
+    this.tokens = entry;
     this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
     this.evaluateTrigger(true);
     this.commit(true);
     return true;
   }
 
-  /** Navigate forward through submitted prompt history, restoring draft at the bottom. */
+  /** Navigate forward through submitted prompt history, restoring structured draft at the bottom. */
   historyDown(): boolean {
-    const entry = this.promptHistory.navigateDown();
+    if (this.options.disabled || this.options.readOnly) return false;
+    const entry = this.promptHistory.navigateDownTokens();
     if (entry === null) return false;
-    this.tokens = entry.length > 0 ? [createTextToken(entry)] : [];
+    this.tokens = entry;
     this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
     this.evaluateTrigger(true);
     this.commit(true);
     return true;
   }
 
-  /** Clear tokens (and optionally attachments). */
+  /** Clear tokens (and optionally attachments, revoking any `blob:` URLs). */
   clear(options?: { clearAttachments?: boolean }): void {
-    if (this.tokens.length > 0) {
+    const hasPasteAtts = this.attachments.some(isPasteAttachment);
+    if (this.tokens.length > 0 || hasPasteAtts) {
       this.pushUndoSnapshot();
     }
     this.tokens = [];
     this.cursor = { tokenIndex: 0, offset: 0 };
     if (options?.clearAttachments) {
+      for (const att of this.attachments) {
+        revokeAttachmentPreviewUrl(att);
+      }
       this.attachments = [];
     }
     this.suppressedTriggerKey = null;
@@ -467,23 +790,50 @@ export class PromptEngine {
 
   /** Build the structured submission payload without mutating editor state. */
   getSubmitPayload(): PromptSubmitPayload {
-    const tokens = [...this.tokens];
+    const tokens = cloneTokens(this.tokens);
+    const editorText = serializeTokens(tokens);
+    const inlinePastes = tokens.filter((t): t is PasteToken => t.kind === "paste");
+    const trayPastes = this.attachments.filter(isPasteAttachment);
+    const trayPasteTokens = trayPastes.map(pasteAttachmentToToken);
+
+    let fullText = editorText;
+    if (trayPastes.length > 0) {
+      const trayBlock = trayPastes.map((p) => p.content).join("\n\n");
+      if (editorText.length === 0) {
+        fullText = trayBlock;
+      } else if (/\s$/.test(editorText)) {
+        fullText = `${editorText}${trayBlock}`;
+      } else {
+        fullText = `${editorText}\n\n${trayBlock}`;
+      }
+    }
+
     return {
-      text: serializeTokens(tokens),
+      text: fullText,
       displayText: getDisplayText(tokens),
       tokens,
       mentions: tokens.filter((t): t is MentionToken => t.kind === "mention"),
       commands: tokens.filter((t): t is CommandToken => t.kind === "command"),
-      pastes: tokens.filter((t): t is PasteToken => t.kind === "paste"),
+      pastes: [...inlinePastes, ...trayPasteTokens],
       attachments: [...this.attachments],
     };
   }
 
   /**
    * Submit the current prompt, record it in terminal history, clear the composer,
-   * and invoke `options.onSubmit`. Returns `null` if empty and `allowEmptySubmit` is false.
+   * and invoke `options.onSubmit`.
+   *
+   * Guards against double submits while an async `onSubmit` is pending (unless
+   * `allowConcurrentSubmit` is `true`). If `onSubmit` throws or returns/resolves
+   * to `false` (unless `clearOnSubmit === "always"`), the exact pre-submit tokens,
+   * attachments, and undo stack are restored.
    */
   submit(): PromptSubmitPayload | null {
+    if (this.options.disabled) return null;
+    if (this.isSubmitting && !this.options.allowConcurrentSubmit) {
+      return null;
+    }
+
     const payload = this.getSubmitPayload();
     if (
       !this.options.allowEmptySubmit &&
@@ -493,34 +843,143 @@ export class PromptEngine {
       return null;
     }
 
-    if (payload.text.trim().length > 0) {
-      this.promptHistory.add(payload.text);
-    } else {
-      this.promptHistory.resetNavigation();
+    const savedTokens = cloneTokens(this.tokens);
+    const savedCursor = { ...this.cursor };
+    const savedAttachments = [...this.attachments];
+    const savedUndo = this.undoStack.clone(cloneEditorSnapshot);
+    const savedHistory = this.promptHistory.cloneState();
+
+    const shouldClear = this.options.clearOnSubmit !== false;
+    const forceClear = this.options.clearOnSubmit === "always";
+
+    const recordHistory = () => {
+      if (savedTokens.length > 0 && serializeTokens(savedTokens).trim().length > 0) {
+        this.promptHistory.add(savedTokens);
+      } else if (payload.pastes.length > 0) {
+        this.promptHistory.add(payload.pastes);
+      } else {
+        this.promptHistory.resetNavigation();
+      }
+    };
+
+    const restorePreSubmit = () => {
+      this.tokens = savedTokens;
+      this.cursor = savedCursor;
+      this.attachments = savedAttachments;
+      this.undoStack.restore(savedUndo);
+      this.promptHistory.restoreState(savedHistory);
+      this.suppressedTriggerKey = null;
+      this.evaluateTrigger(true);
+    };
+
+    if (shouldClear) {
+      this.tokens = [];
+      this.cursor = { tokenIndex: 0, offset: 0 };
+      this.attachments = [];
+      this.undoStack.clear();
+      this.suppressedTriggerKey = null;
+      this.evaluateTrigger(true);
     }
 
-    this.tokens = [];
-    this.cursor = { tokenIndex: 0, offset: 0 };
-    this.attachments = [];
-    this.undoStack.clear();
-    this.suppressedTriggerKey = null;
-    this.evaluateTrigger(true);
-    this.commit(true);
+    let result: unknown;
+    try {
+      result = this.options.onSubmit?.(payload);
+    } catch {
+      if (shouldClear && !forceClear) {
+        restorePreSubmit();
+      }
+      this.isSubmitting = false;
+      this.commit(forceClear);
+      return null;
+    }
 
-    void this.options.onSubmit?.(payload);
+    if (isPromiseLike(result)) {
+      this.isSubmitting = true;
+      recordHistory();
+      this.commit(shouldClear);
+
+      result.then(
+        (resolved) => {
+          this.isSubmitting = false;
+          if (resolved === false) {
+            if (shouldClear && !forceClear) {
+              restorePreSubmit();
+              this.commit(true);
+            } else {
+              this.promptHistory.restoreState(savedHistory);
+              this.commit(false);
+            }
+          } else {
+            this.commit(false);
+          }
+        },
+        () => {
+          this.isSubmitting = false;
+          if (shouldClear && !forceClear) {
+            restorePreSubmit();
+            this.commit(true);
+          } else {
+            this.promptHistory.restoreState(savedHistory);
+            this.commit(false);
+          }
+        },
+      );
+
+      return payload;
+    }
+
+    if (result === false) {
+      if (shouldClear && !forceClear) {
+        restorePreSubmit();
+        this.commit(false);
+      } else {
+        this.promptHistory.restoreState(savedHistory);
+        this.commit(shouldClear);
+      }
+      return null;
+    }
+
+    recordHistory();
+    this.commit(shouldClear);
     return payload;
   }
 
-  /** Release pending async trigger searches and object URLs. */
-  destroy(): void {
+  /** Abort in-flight async trigger searches without clearing React listeners. */
+  abortPendingSearches(): void {
+    this.abortedWhileActive = Boolean(this.activeTrigger && this.triggerLoading);
     this.abortSearch();
-    this.listeners.clear();
+    this.triggerLoading = false;
+  }
+
+  /** Resume an aborted async search after `<StrictMode>` remount if needed. */
+  resume(): void {
+    if (!this.abortedWhileActive) return;
+    this.abortedWhileActive = false;
+    if (this.activeTrigger) {
+      this.evaluateTrigger(true);
+      this.commit();
+    }
+  }
+
+  /** Release pending async trigger searches and revoke `blob:` attachment URLs. */
+  destroy(): void {
+    this.abortPendingSearches();
+    for (const att of this.attachments) {
+      revokeAttachmentPreviewUrl(att);
+    }
+  }
+
+  /** Alias for `destroy()` matching standard disposable conventions. */
+  dispose(): void {
+    this.destroy();
   }
 
   private detectTriggerInTextTokens(
     triggers: readonly NonNullable<PromptBoxOptions["triggers"]>[number][],
   ): TriggerMatch | null {
-    if (triggers.length === 0 || this.tokens.length === 0) return null;
+    if (this.options.disabled || triggers.length === 0 || this.tokens.length === 0) {
+      return null;
+    }
 
     const { tokenIndex, offset } = this.cursor;
     let activeTextTokenIdx = -1;
@@ -570,8 +1029,11 @@ export class PromptEngine {
 
   private pushUndoSnapshot(): void {
     this.undoStack.push({
-      tokens: [...this.tokens],
+      tokens: cloneTokens(this.tokens),
       cursor: { ...this.cursor },
+      pasteAttachments: this.attachments
+        .filter(isPasteAttachment)
+        .map((p) => ({ ...p })),
     });
   }
 
@@ -679,6 +1141,9 @@ export class PromptEngine {
       serializedText,
       cursorOffset,
       isEmpty: this.tokens.length === 0 && this.attachments.length === 0,
+      isSubmitting: this.isSubmitting,
+      disabled: Boolean(this.options.disabled),
+      readOnly: Boolean(this.options.readOnly),
       activeTrigger: this.activeTrigger,
       triggerItems: this.triggerItems,
       triggerLoading: this.triggerLoading,
@@ -691,9 +1156,16 @@ export class PromptEngine {
   }
 
   private commit(notifyChange = false): void {
-    this.snapshot = this.buildSnapshot();
-    for (const listener of this.listeners) {
-      listener();
+    const nextSnapshot = this.buildSnapshot();
+    const changed = !areSnapshotsEqual(this.snapshot, nextSnapshot);
+    if (!changed && !notifyChange) {
+      return;
+    }
+    if (changed) {
+      this.snapshot = nextSnapshot;
+      for (const listener of this.listeners) {
+        listener();
+      }
     }
     if (notifyChange) {
       this.options.onChange?.(this.snapshot.serializedText, this.tokens);

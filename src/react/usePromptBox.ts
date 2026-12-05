@@ -13,14 +13,24 @@ import type {
   DragEvent,
   HTMLAttributes,
   KeyboardEvent,
+  MouseEvent,
   RefObject,
   SyntheticEvent,
   TextareaHTMLAttributes,
 } from "react";
+import { getCaretCoordinates as measureCaretCoordinates } from "../core/caret.js";
 import { createPromptEngine } from "../core/engine.js";
 import type { PromptEngine } from "../core/engine.js";
-import { extractFilesFromClipboard } from "../core/paste.js";
+import {
+  extractFilesFromClipboard,
+  shouldSkipSyntheticFilenamePaste,
+} from "../core/paste.js";
+import {
+  getTokenSpans,
+  snapOffsetOutsideAtomicToken,
+} from "../core/tokens.js";
 import type {
+  CaretCoordinates,
   PromptBoxOptions,
   PromptEngineState,
   PromptSubmitPayload,
@@ -35,6 +45,12 @@ export interface UsePromptBoxOptions extends PromptBoxOptions {
   engine?: PromptEngine;
 }
 
+type InputRefProp =
+  | ((instance: HTMLTextAreaElement | null) => void)
+  | RefObject<HTMLTextAreaElement | null>
+  | null
+  | undefined;
+
 export interface UsePromptBoxReturn {
   engine: PromptEngine;
   state: PromptEngineState;
@@ -42,13 +58,17 @@ export interface UsePromptBoxReturn {
   listboxId: string;
   getOptionId: (index: number) => string;
   isDragging: boolean;
+  getCaretCoordinates: (offset?: number) => CaretCoordinates | null;
   getRootProps: <T extends HTMLAttributes<HTMLDivElement>>(props?: T) => T & {
     "data-empty": "true" | "false";
     "data-open": "true" | "false";
     "data-dragging": "true" | "false";
+    "data-disabled": "true" | "false";
+    "data-readonly": "true" | "false";
+    "data-submitting": "true" | "false";
   };
   getInputProps: <T extends TextareaHTMLAttributes<HTMLTextAreaElement>>(
-    props?: T,
+    props?: T & { ref?: InputRefProp },
   ) => T & {
     ref: (node: HTMLTextAreaElement | null) => void;
     value: string;
@@ -64,36 +84,25 @@ export interface UsePromptBoxReturn {
   openTrigger: (char: string) => void;
 }
 
-function mergeRefs<T>(
-  refA: RefObject<T | null>,
-  refB?: ((instance: T | null) => void) | RefObject<T | null> | null,
-): (node: T | null) => void {
-  return (node: T | null) => {
-    refA.current = node;
-    if (!refB) return;
-    if (typeof refB === "function") {
-      refB(node);
-    } else {
-      refB.current = node;
-    }
-  };
-}
-
 /**
  * Headless React 18/19 hook connecting a `<textarea>` and custom UI primitives
  * to a `PromptEngine` with full IME/CJK composition safety, ARIA combobox
- * semantics, smart paste-collapse, drag/drop attachments, and SSR safety.
+ * semantics, atomic cursor navigation, smart paste-collapse, drag/drop
+ * validation, and `<StrictMode>` + SSR safety.
  */
 export function usePromptBox(
   options: UsePromptBoxOptions = {},
 ): UsePromptBoxReturn {
   const { engine: externalEngine, ...engineOptions } = options;
 
-  const internalEngineRef = useRef<PromptEngine | null>(null);
-  if (!externalEngine && !internalEngineRef.current) {
-    internalEngineRef.current = createPromptEngine(engineOptions);
+  const [ownedEngine] = useState<PromptEngine | null>(() =>
+    externalEngine ? null : createPromptEngine(engineOptions),
+  );
+  const fallbackEngineRef = useRef<PromptEngine | null>(null);
+  if (!externalEngine && !ownedEngine && !fallbackEngineRef.current) {
+    fallbackEngineRef.current = createPromptEngine(engineOptions);
   }
-  const engine = externalEngine ?? internalEngineRef.current!;
+  const engine = externalEngine ?? ownedEngine ?? fallbackEngineRef.current!;
 
   useEffect(() => {
     if (!externalEngine) {
@@ -101,14 +110,19 @@ export function usePromptBox(
     }
   });
 
+  const cleanedUpRef = useRef(false);
   useEffect(() => {
+    if (cleanedUpRef.current && !externalEngine) {
+      cleanedUpRef.current = false;
+      engine.resume();
+    }
     return () => {
-      if (!externalEngine && internalEngineRef.current) {
-        internalEngineRef.current.destroy();
-        internalEngineRef.current = null;
+      if (!externalEngine) {
+        cleanedUpRef.current = true;
+        engine.destroy();
       }
     };
-  }, [externalEngine]);
+  }, [externalEngine, engine]);
 
   const state = useSyncExternalStore(
     engine.subscribe,
@@ -121,6 +135,37 @@ export function usePromptBox(
   const compositionEndAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
 
+  const userRefCacheRef = useRef<{
+    userRef: InputRefProp;
+    merged: (node: HTMLTextAreaElement | null) => void;
+  } | null>(null);
+
+  const defaultMergedRef = useCallback((node: HTMLTextAreaElement | null) => {
+    inputRef.current = node;
+  }, []);
+
+  const getMergedInputRef = useCallback(
+    (userRef: InputRefProp): ((node: HTMLTextAreaElement | null) => void) => {
+      if (!userRef) {
+        return defaultMergedRef;
+      }
+      if (userRefCacheRef.current?.userRef === userRef) {
+        return userRefCacheRef.current.merged;
+      }
+      const merged = (node: HTMLTextAreaElement | null) => {
+        inputRef.current = node;
+        if (typeof userRef === "function") {
+          userRef(node);
+        } else {
+          userRef.current = node;
+        }
+      };
+      userRefCacheRef.current = { userRef, merged };
+      return merged;
+    },
+    [defaultMergedRef],
+  );
+
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
   const getOptionId = useCallback(
@@ -128,7 +173,7 @@ export function usePromptBox(
     [baseId],
   );
 
-  // Sync programmatic cursor updates (chip insertion, atomic backspace, undo, history)
+  // Sync programmatic cursor updates (chip insertion, atomic deletion, undo, history)
   useIsomorphicLayoutEffect(() => {
     const el = inputRef.current;
     if (!el || isComposingRef.current) return;
@@ -141,6 +186,28 @@ export function usePromptBox(
     }
   }, [state.displayText, state.cursorOffset]);
 
+  const snapTextareaSelection = useCallback(
+    (el: HTMLTextAreaElement) => {
+      if (isComposingRef.current) return;
+      const selStart = el.selectionStart ?? 0;
+      const selEnd = el.selectionEnd ?? selStart;
+      if (selStart !== selEnd) {
+        engine.setCursorOffset(selStart);
+        return;
+      }
+      const snapped = snapOffsetOutsideAtomicToken(
+        engine.getSnapshot().tokens,
+        selStart,
+        "nearest",
+      );
+      if (snapped !== selStart) {
+        el.setSelectionRange(snapped, snapped);
+      }
+      engine.setCursorOffset(snapped);
+    },
+    [engine],
+  );
+
   const isImeComposing = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposingRef.current) return true;
     const native = e.nativeEvent as globalThis.KeyboardEvent | undefined;
@@ -152,6 +219,18 @@ export function usePromptBox(
     return false;
   }, []);
 
+  const getCaretCoordinates = useCallback(
+    (offset?: number): CaretCoordinates | null => {
+      const el = inputRef.current;
+      if (!el) return null;
+      const snap = engine.getSnapshot();
+      const targetOffset =
+        offset ?? snap.activeTrigger?.startOffset ?? snap.cursorOffset;
+      return measureCaretCoordinates(el, targetOffset);
+    },
+    [engine],
+  );
+
   const getRootProps = useCallback(
     <T extends HTMLAttributes<HTMLDivElement>>(userProps?: T) => {
       const merged = {
@@ -161,8 +240,18 @@ export function usePromptBox(
           | "true"
           | "false",
         "data-dragging": (isDragging ? "true" : "false") as "true" | "false",
+        "data-disabled": (state.disabled ? "true" : "false") as "true" | "false",
+        "data-readonly": (state.readOnly ? "true" : "false") as "true" | "false",
+        "data-submitting": (state.isSubmitting ? "true" : "false") as
+          | "true"
+          | "false",
+        "aria-disabled": state.disabled || userProps?.["aria-disabled"],
         onDragOver: (e: DragEvent<HTMLDivElement>) => {
-          if (e.dataTransfer?.types?.includes("Files")) {
+          if (
+            !state.disabled &&
+            !state.readOnly &&
+            e.dataTransfer?.types?.includes("Files")
+          ) {
             e.preventDefault();
             setIsDragging(true);
           }
@@ -176,10 +265,12 @@ export function usePromptBox(
         },
         onDrop: (e: DragEvent<HTMLDivElement>) => {
           setIsDragging(false);
-          const files = extractFilesFromClipboard(e.dataTransfer);
-          if (files.length > 0) {
-            e.preventDefault();
-            engine.addAttachments(files);
+          if (!state.disabled && !state.readOnly) {
+            const files = extractFilesFromClipboard(e.dataTransfer);
+            if (files.length > 0) {
+              e.preventDefault();
+              engine.addAttachments(files);
+            }
           }
           userProps?.onDrop?.(e);
         },
@@ -188,22 +279,35 @@ export function usePromptBox(
         "data-empty": "true" | "false";
         "data-open": "true" | "false";
         "data-dragging": "true" | "false";
+        "data-disabled": "true" | "false";
+        "data-readonly": "true" | "false";
+        "data-submitting": "true" | "false";
       };
     },
-    [engine, isDragging, state.activeTrigger, state.isEmpty],
+    [
+      engine,
+      isDragging,
+      state.activeTrigger,
+      state.disabled,
+      state.isEmpty,
+      state.isSubmitting,
+      state.readOnly,
+    ],
   );
 
   const getInputProps = useCallback(
-    <T extends TextareaHTMLAttributes<HTMLTextAreaElement>>(userProps?: T) => {
+    <T extends TextareaHTMLAttributes<HTMLTextAreaElement>>(
+      userProps?: T & { ref?: InputRefProp },
+    ) => {
       const hasOpenPopover = Boolean(state.activeTrigger);
       const activeOption =
         hasOpenPopover && state.triggerItems.length > 0
           ? getOptionId(state.activeItemIndex)
           : undefined;
 
-      const userRef = (
-        userProps as { ref?: RefObject<HTMLTextAreaElement | null> } | undefined
-      )?.ref;
+      const userRef = userProps?.ref;
+      const isDisabled = userProps?.disabled ?? state.disabled;
+      const isReadOnly = userProps?.readOnly ?? state.readOnly;
 
       return {
         role: "combobox",
@@ -213,19 +317,26 @@ export function usePromptBox(
         "aria-controls": hasOpenPopover ? listboxId : undefined,
         "aria-activedescendant": activeOption,
         ...userProps,
-        ref: mergeRefs(inputRef, userRef),
+        disabled: isDisabled || undefined,
+        readOnly: isReadOnly || undefined,
+        "aria-disabled": isDisabled || undefined,
+        "aria-readonly": isReadOnly || undefined,
+        ref: getMergedInputRef(userRef),
         value: state.displayText,
         onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-          const nextVal = e.currentTarget.value;
-          const sel = e.currentTarget.selectionStart ?? nextVal.length;
-          engine.setText(nextVal, sel);
+          if (!isDisabled && !isReadOnly) {
+            const nextVal = e.currentTarget.value;
+            const sel = e.currentTarget.selectionStart ?? nextVal.length;
+            engine.setText(nextVal, sel);
+          }
           userProps?.onChange?.(e);
         },
+        onClick: (e: MouseEvent<HTMLTextAreaElement>) => {
+          snapTextareaSelection(e.currentTarget);
+          userProps?.onClick?.(e);
+        },
         onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {
-          if (!isComposingRef.current) {
-            const sel = e.currentTarget.selectionStart ?? 0;
-            engine.setCursorOffset(sel);
-          }
+          snapTextareaSelection(e.currentTarget);
           userProps?.onSelect?.(e);
         },
         onCompositionStart: (e: CompositionEvent<HTMLTextAreaElement>) => {
@@ -235,9 +346,11 @@ export function usePromptBox(
         onCompositionEnd: (e: CompositionEvent<HTMLTextAreaElement>) => {
           isComposingRef.current = false;
           compositionEndAtRef.current = Date.now();
-          const val = e.currentTarget.value;
-          const sel = e.currentTarget.selectionStart ?? val.length;
-          engine.setText(val, sel);
+          if (!isDisabled && !isReadOnly) {
+            const val = e.currentTarget.value;
+            const sel = e.currentTarget.selectionStart ?? val.length;
+            engine.setText(val, sel);
+          }
           userProps?.onCompositionEnd?.(e);
         },
         onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -245,7 +358,51 @@ export function usePromptBox(
           if (e.defaultPrevented) return;
           if (isImeComposing(e)) return;
 
+          if (isDisabled) return;
+
+          const el = e.currentTarget;
+          const selStart = el.selectionStart ?? 0;
+          const selEnd = el.selectionEnd ?? selStart;
           const mod = e.metaKey || e.ctrlKey;
+
+          // Atomic horizontal cursor navigation across mention/command/paste chips
+          if (!mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
+            if (e.key === "ArrowLeft" && selStart > 0) {
+              const spans = getTokenSpans(state.tokens);
+              const atomicSpan = spans.find(
+                (s) =>
+                  s.token.kind !== "text" &&
+                  selStart > s.start &&
+                  selStart <= s.end,
+              );
+              if (atomicSpan) {
+                e.preventDefault();
+                el.setSelectionRange(atomicSpan.start, atomicSpan.start);
+                engine.setCursorOffset(atomicSpan.start);
+                return;
+              }
+            }
+            if (e.key === "ArrowRight" && selStart < state.displayText.length) {
+              const spans = getTokenSpans(state.tokens);
+              const atomicSpan = spans.find(
+                (s) =>
+                  s.token.kind !== "text" &&
+                  selStart >= s.start &&
+                  selStart < s.end,
+              );
+              if (atomicSpan) {
+                e.preventDefault();
+                el.setSelectionRange(atomicSpan.end, atomicSpan.end);
+                engine.setCursorOffset(atomicSpan.end);
+                return;
+              }
+            }
+          }
+
+          if (isReadOnly) {
+            return;
+          }
+
           if (mod && !e.altKey && e.key.toLowerCase() === "z") {
             e.preventDefault();
             if (e.shiftKey) {
@@ -302,10 +459,6 @@ export function usePromptBox(
             return;
           }
 
-          const el = e.currentTarget;
-          const selStart = el.selectionStart ?? 0;
-          const selEnd = el.selectionEnd ?? selStart;
-
           if (
             !state.activeTrigger &&
             !mod &&
@@ -340,11 +493,29 @@ export function usePromptBox(
               e.preventDefault();
               engine.deleteBackward();
             }
+            return;
+          }
+
+          if (
+            e.key === "Delete" &&
+            !mod &&
+            !e.altKey &&
+            selStart === selEnd
+          ) {
+            engine.setCursorOffset(selStart);
+            if (engine.isBeforeAtomicBoundary()) {
+              e.preventDefault();
+              engine.deleteForward();
+            }
           }
         },
         onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => {
           userProps?.onPaste?.(e);
           if (e.defaultPrevented) return;
+          if (isDisabled || isReadOnly) {
+            e.preventDefault();
+            return;
+          }
 
           const files = extractFilesFromClipboard(e.clipboardData);
           if (files.length > 0) {
@@ -353,6 +524,10 @@ export function usePromptBox(
 
           const plainText = e.clipboardData?.getData("text/plain") ?? "";
           if (plainText.length > 0) {
+            if (shouldSkipSyntheticFilenamePaste(plainText, files)) {
+              e.preventDefault();
+              return;
+            }
             e.preventDefault();
             const start = e.currentTarget.selectionStart ?? state.cursorOffset;
             const end = e.currentTarget.selectionEnd ?? start;
@@ -368,13 +543,18 @@ export function usePromptBox(
     },
     [
       engine,
+      getMergedInputRef,
       getOptionId,
       isImeComposing,
       listboxId,
+      snapTextareaSelection,
       state.activeItemIndex,
       state.activeTrigger,
       state.cursorOffset,
+      state.disabled,
       state.displayText,
+      state.readOnly,
+      state.tokens,
       state.triggerItems,
     ],
   );
@@ -414,6 +594,7 @@ export function usePromptBox(
     listboxId,
     getOptionId,
     isDragging,
+    getCaretCoordinates,
     getRootProps,
     getInputProps,
     submit,

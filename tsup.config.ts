@@ -8,9 +8,10 @@ export default defineConfig({
   },
   format: ["esm", "cjs"],
   dts: true,
-  sourcemap: false,
+  sourcemap: true,
   clean: true,
-  minify: false,
+  minify: true,
+  splitting: false,
   treeshake: true,
   external: ["react", "react-dom"],
   async onSuccess() {

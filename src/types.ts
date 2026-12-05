@@ -4,6 +4,9 @@ export type TokenKind = "text" | "mention" | "command" | "paste";
 /** Classification label assigned by Smart Paste-Collapse. */
 export type PasteKind = "JSON" | "Code" | "Log" | "Pasted text";
 
+/** How large collapsed pastes are stored and rendered (`"tray"` default or `"inline"`). */
+export type PasteMode = "tray" | "inline";
+
 /** Plain mutable text segment inside the prompt stream. */
 export interface TextToken {
   id: string;
@@ -70,8 +73,9 @@ export interface TokenCursor {
 }
 
 /** File or image attachment added via paste, drop, or imperative API. */
-export interface PromptAttachment {
+export interface FileAttachment {
   id: string;
+  kind?: "file";
   name: string;
   type: string;
   size: number;
@@ -80,8 +84,39 @@ export interface PromptAttachment {
   meta?: Record<string, unknown>;
 }
 
+/** Collapsed multi-line paste stored in the attachment tray (`pasteMode: "tray"`). */
+export interface PasteAttachment {
+  id: string;
+  kind: "paste";
+  /** Compact chip label (e.g., `"JSON · 42 lines"`). */
+  label: string;
+  /** Number of lines in the pasted content. */
+  lineCount: number;
+  /** Character count of the pasted content. */
+  charCount: number;
+  /** Auto-detected paste category. */
+  pasteKind: PasteKind;
+  /** Full original pasted text. */
+  content: string;
+}
+
+/** Union of file/image attachments and tray-collapsed paste attachments. */
+export type PromptAttachment = FileAttachment | PasteAttachment;
+
+/** Rejection reason when an added file fails validation constraints. */
+export type FileRejectionReason = "maxFiles" | "maxFileSize" | "accept";
+
+/** Metadata describing a rejected file attachment. */
+export interface RejectedFile {
+  file: FileAttachment;
+  reason: FileRejectionReason;
+  message: string;
+}
+
 /** Autocomplete suggestion item returned by a trigger provider. */
-export interface TriggerItem<TMeta extends Record<string, unknown> = Record<string, unknown>> {
+export interface TriggerItem<
+  TMeta extends Record<string, unknown> = Record<string, unknown>,
+> {
   id: string;
   label: string;
   value: string;
@@ -123,6 +158,20 @@ export interface TriggerMatch {
   endOffset: number;
 }
 
+/** Caret coordinates relative to a `<textarea>` and viewport. */
+export interface CaretCoordinates {
+  /** Offset in px relative to the textarea top edge (accounting for `scrollTop`). */
+  top: number;
+  /** Offset in px relative to the textarea left edge (accounting for `scrollLeft`). */
+  left: number;
+  /** Computed line height in px at the caret. */
+  height: number;
+  /** Viewport-relative top coordinate in px (for `portal` positioning). */
+  viewportTop: number;
+  /** Viewport-relative left coordinate in px (for `portal` positioning). */
+  viewportLeft: number;
+}
+
 /** Structured payload emitted on prompt submission. */
 export interface PromptSubmitPayload {
   /** Full serialized prompt text (collapsed pastes expanded, canonical token values). */
@@ -135,20 +184,26 @@ export interface PromptSubmitPayload {
   mentions: MentionToken[];
   /** Extracted command tokens. */
   commands: CommandToken[];
-  /** Extracted paste tokens. */
+  /** Extracted paste tokens (including tray pastes normalized to `PasteToken`). */
   pastes: PasteToken[];
-  /** Attached files/images. */
+  /** Attached files/images and tray paste attachments. */
   attachments: PromptAttachment[];
 }
 
 /** Options for configuring `createPromptEngine` and `usePromptBox`. */
 export interface PromptBoxOptions {
+  /** Controlled serialized prompt value. */
+  value?: string;
+  /** Uncontrolled initial plain text value (alias for `initialValue`). */
+  defaultValue?: string;
   /** Initial plain text value. */
   initialValue?: string;
-  /** Initial structured tokens (takes precedence over `initialValue`). */
+  /** Initial structured tokens (takes precedence over `initialValue` / `defaultValue`). */
   initialTokens?: PromptToken[];
   /** Autocomplete trigger definitions (`@`, `/`, `#`, etc.). */
   triggers?: TriggerConfig[];
+  /** How collapsed large pastes are stored (`"tray"` default or `"inline"`). */
+  pasteMode?: PasteMode;
   /** Auto-collapse pastes with at least this many lines (default: `12`). */
   collapsePasteLines?: number;
   /** Auto-collapse pastes with at least this many characters (default: `800`). */
@@ -160,17 +215,37 @@ export interface PromptBoxOptions {
   /** Maximum submitted prompt history entries (default: `50`). */
   maxHistory?: number;
   /** Initial submitted prompt history (oldest first, newest last). */
-  initialHistory?: string[];
+  initialHistory?: readonly (string | PromptToken[])[];
   /** Allow submitting when both text/tokens and attachments are empty (default: `false`). */
   allowEmptySubmit?: boolean;
   /** Submit on Enter without Shift when trigger popover is closed (default: `true`). */
   submitOnEnter?: boolean;
-  /** Callback fired on prompt submission. */
-  onSubmit?: (payload: PromptSubmitPayload) => void | Promise<void>;
+  /** Clear composer on submit (default: `true`, restoring on error/`false`; `"always"` skips rollback). */
+  clearOnSubmit?: boolean | "always";
+  /** Allow concurrent submissions while an async `onSubmit` promise is pending (default: `false`). */
+  allowConcurrentSubmit?: boolean;
+  /** Disable all editing, attachments, triggers, and submission (default: `false`). */
+  disabled?: boolean;
+  /** Render the composer in read-only mode (default: `false`). */
+  readOnly?: boolean;
+  /** Maximum number of file attachments allowed (does not count tray pastes). */
+  maxFiles?: number;
+  /** Maximum size in bytes per file attachment. */
+  maxFileSize?: number;
+  /** Accepted MIME types or extensions (e.g., `"image/*,.pdf"` or `["image/png"]`). */
+  accept?: string | string[];
+  /**
+   * Callback fired on prompt submission.
+   * Returning `false` (or a rejected/false-resolving Promise) or throwing restores
+   * the pre-submit tokens, attachments, and undo stack unless `clearOnSubmit === "always"`.
+   */
+  onSubmit?: (payload: PromptSubmitPayload) => unknown;
   /** Callback fired when prompt text or tokens change. */
   onChange?: (text: string, tokens: PromptToken[]) => void;
-  /** Callback fired when files are added via paste, drop, or `addAttachments`. */
-  onFilesAdded?: (attachments: PromptAttachment[]) => void;
+  /** Callback fired when accepted files are added via paste, drop, or `addAttachments`. */
+  onFilesAdded?: (attachments: FileAttachment[]) => void;
+  /** Callback fired when one or more files fail `accept`, `maxFileSize`, or `maxFiles`. */
+  onFileRejected?: (rejected: RejectedFile[]) => void;
 }
 
 /** Immutable engine snapshot exposed to UI bindings via `useSyncExternalStore`. */
@@ -181,6 +256,9 @@ export interface PromptEngineState {
   serializedText: string;
   cursorOffset: number;
   isEmpty: boolean;
+  isSubmitting: boolean;
+  disabled: boolean;
+  readOnly: boolean;
   activeTrigger: TriggerMatch | null;
   triggerItems: TriggerItem[];
   triggerLoading: boolean;

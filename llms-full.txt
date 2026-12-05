@@ -1,0 +1,158 @@
+# promptbox v0.2.0 — Complete Reference
+
+> Zero-dependency headless AI prompt composer (`dist/index.js`: `34,732 B` raw / `10,203 B` min+gzip core; `dist/react.js`: `49,587 B` raw / `14,753 B` min+gzip with React 18/19 bindings).
+
+## Installation
+
+```bash
+npm install promptbox
+# Or shadcn v4 registry:
+npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json
+```
+
+Package exports:
+- `"promptbox"` -> `./dist/index.js` (ESM), `./dist/index.cjs` (CJS), `./dist/index.d.ts`
+- `"promptbox/react"` -> `./dist/react.js` (ESM, `"use client";`), `./dist/react.cjs` (CJS, `"use client";`), `./dist/react.d.ts`
+- `"promptbox/llms.txt"` -> `./llms.txt`
+- `"promptbox/package.json"` -> `./package.json`
+
+---
+
+## Core Data Model (`src/types.ts`)
+
+### Tokens (`PromptToken`)
+- `TextToken`: `{ id: string; kind: "text"; text: string }`
+- `MentionToken`: `{ id: string; kind: "mention"; trigger: string; value: string; label: string; meta?: Record<string, unknown> }`
+- `CommandToken`: `{ id: string; kind: "command"; trigger: string; value: string; label: string; meta?: Record<string, unknown> }`
+- `PasteToken`: `{ id: string; kind: "paste"; pasteKind: "JSON" | "Code" | "Log" | "Pasted text"; text: string; lines: number; chars: number; label: string }`
+- `AtomicToken = MentionToken | CommandToken | PasteToken`
+- `TokenCursor`: `{ tokenIndex: number; offset: number }`
+
+### Attachments (`PromptAttachment`)
+- `FileAttachment`: `{ id: string; kind?: "file"; name: string; type: string; size: number; file?: File; previewUrl?: string; meta?: Record<string, unknown> }`
+- `PasteAttachment` (created in default `pasteMode: "tray"`):
+  `{ id: string; kind: "paste"; label: string; lineCount: number; charCount: number; pasteKind: PasteKind; content: string }`
+- `RejectedFile`: `{ file: FileAttachment; reason: "maxFiles" | "maxFileSize" | "accept"; message: string }`
+
+### Triggers (`TriggerConfig`, `TriggerItem`, `TriggerMatch`)
+- `TriggerItem<TMeta>`: `{ id: string; label: string; value: string; description?: string; keywords?: string[]; icon?: string; kind?: "mention" | "command"; meta?: TMeta }`
+- `TriggerConfig`:
+  - `char: string` — trigger prefix (`"@"`, `"/"`, `"#"`)
+  - `tokenKind?: "mention" | "command"` (defaults to `"command"` for `"/"`, else `"mention"`)
+  - `items: TriggerItem[] | ((query: string, signal?: AbortSignal) => TriggerItem[] | Promise<TriggerItem[]>)`
+  - `allowSpaces?: boolean` (default `false`)
+  - `minQueryLength?: number` (default `0`)
+  - `maxResults?: number` (default `8`)
+  - `insertTrailingSpace?: boolean` (default `true`)
+- `TriggerMatch`: `{ trigger: TriggerConfig; char: string; query: string; startOffset: number; endOffset: number }`
+
+### Caret Coordinates (`CaretCoordinates`)
+`{ top: number; left: number; height: number; viewportTop: number; viewportLeft: number }`
+
+### Submission Payload (`PromptSubmitPayload`)
+```ts
+{
+  text: string;          // Canonical serialized text + expanded inline & tray pastes
+  displayText: string;   // Compact display string inside textarea
+  tokens: PromptToken[];
+  mentions: MentionToken[];
+  commands: CommandToken[];
+  pastes: PasteToken[];  // Includes both inline PasteTokens and normalized tray PasteAttachments
+  attachments: PromptAttachment[];
+}
+```
+
+### Options (`PromptBoxOptions`)
+- `value?: string` — controlled serialized value
+- `defaultValue?: string` / `initialValue?: string` — uncontrolled initial text
+- `initialTokens?: PromptToken[]` — uncontrolled initial token stream (takes precedence)
+- `triggers?: TriggerConfig[]` — structurally compared on `updateOptions` so inline arrays/functions never loop
+- `pasteMode?: "tray" | "inline"` (default `"tray"`)
+- `collapsePaste?: boolean` (default `true`)
+- `collapsePasteLines?: number` (default `12`)
+- `collapsePasteChars?: number` (default `800`)
+- `maxUndoStack?: number` (default `100`)
+- `maxHistory?: number` (default `50`)
+- `initialHistory?: readonly (string | PromptToken[])[]`
+- `allowEmptySubmit?: boolean` (default `false`)
+- `submitOnEnter?: boolean` (default `true`)
+- `clearOnSubmit?: boolean | "always"` (default `true`; `"always"` disables rollback on error/`false`)
+- `allowConcurrentSubmit?: boolean` (default `false`; blocks double submit while async `onSubmit` is pending)
+- `disabled?: boolean` (default `false`)
+- `readOnly?: boolean` (default `false`)
+- `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`
+- `onSubmit?: (payload: PromptSubmitPayload) => unknown` — throwing or returning/resolving `false` restores pre-submit tokens, attachments, and undo stack (unless `clearOnSubmit === false` or `"always"`)
+- `onChange?: (text: string, tokens: PromptToken[]) => void`
+- `onFilesAdded?: (attachments: FileAttachment[]) => void`
+- `onFileRejected?: (rejected: RejectedFile[]) => void`
+
+### Engine State (`PromptEngineState`)
+`tokens`, `cursor`, `displayText`, `serializedText`, `cursorOffset`, `isEmpty`, `isSubmitting`, `disabled`, `readOnly`, `activeTrigger`, `triggerItems`, `triggerLoading`, `activeItemIndex`, `attachments`, `canUndo`, `canRedo`, `historyIndex`.
+
+---
+
+## Framework-Agnostic Core API (`promptbox`)
+
+### `createPromptEngine(options?: PromptBoxOptions): PromptEngine`
+Methods:
+- `subscribe(listener: () => void): () => void` (`useSyncExternalStore` compatible)
+- `getSnapshot(): PromptEngineState`
+- `getOptions(): PromptBoxOptions`
+- `updateOptions(nextOptions: Partial<PromptBoxOptions>): void`
+- `setText(nextDisplayText: string, selectionOffset?: number): void`
+- `setCursorOffset(offset: number): void`
+- `isAtAtomicBoundary(): boolean` / `isBeforeAtomicBoundary(): boolean`
+- `insertText(text: string): void`
+- `insertToken(token, options?: { trailingSpace?: boolean }): void`
+- `openTrigger(char: string): void`
+- `selectTriggerItem(item: TriggerItem): void`
+- `dismissTrigger(): void`
+- `moveActiveItem(delta: number): void` / `setActiveItemIndex(index: number): void`
+- `deleteBackward(): boolean` / `deleteForward(): boolean`
+- `removeToken(tokenId: string): void`
+- `expandPaste(id: string): void` (handles both inline `PasteToken` and tray `PasteAttachment`)
+- `paste(rawText: string, selectionRange?: { start: number; end: number }): { collapsed: boolean; token?: PasteToken; attachment?: PasteAttachment }`
+- `addAttachments(items: readonly PromptAttachment[]): void`
+- `removeAttachment(id: string): void` (revokes `blob:` preview URLs)
+- `undo(): boolean` / `redo(): boolean`
+- `historyUp(): boolean` / `historyDown(): boolean`
+- `clear(options?: { clearAttachments?: boolean }): void` (revokes `blob:` URLs when `clearAttachments` is true)
+- `getSubmitPayload(): PromptSubmitPayload`
+- `submit(): PromptSubmitPayload | null`
+- `abortPendingSearches(): void`, `resume(): void`, `destroy(): void`, `dispose(): void`
+
+### Token Utilities (`src/core/tokens.ts`)
+`createId`, `cloneToken`, `cloneTokens`, `getTokenDisplayText`, `getTokenSerializedText`, `getTokenSpans`, `normalizeTokens`, `createTextToken`, `getDisplayText`, `serializeTokens`, `countLines`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `isCursorAfterAtomicToken`, `isCursorBeforeAtomicToken`, `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`.
+
+### Paste & Attachment Utilities (`src/core/paste.ts`)
+`normalizePastedText`, `classifyPasteKind`, `analyzePaste`, `extractFilesFromClipboard`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `isPasteAttachment`, `isFileAttachment`, `pasteAttachmentToToken`.
+
+### Triggers, Caret & History
+- `detectActiveTrigger(textBeforeCursor, triggers)` — matches only at index 0 or after whitespace (never `user@example.com` or URLs)
+- `fuzzyFilterItems(items, query, limit = 8)` — exact > prefix > word-boundary/substring > subsequence
+- `getCaretCoordinates(textarea, offset)` — SSR-safe off-screen mirror-div measurement returning `{ top, left, height, viewportTop, viewportLeft }`
+- `UndoStack<T>` — bounded snapshot stack with `push`, `undo`, `redo`, `clone`, `restore`, `clear`
+- `PromptHistory` — stores deep-cloned `PromptToken[]` snapshots with `add`, `navigateUpTokens`, `navigateDownTokens`, `navigateUp`, `navigateDown`, `getEntries`, `getTokenEntries`, `cloneState`, `restoreState`
+
+---
+
+## React 18/19 API (`promptbox/react`)
+
+### `usePromptBox(options?: UsePromptBoxOptions)`
+Returns: `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger }`.
+
+Key guarantees:
+- Lazy `useState` engine ownership + non-listener-clearing `destroy()` + `resume()` ensures full `<StrictMode>` compatibility.
+- Cached ref merging keeps `inputRef` callback stable across keystrokes.
+- Atomic cursor snapping on `ArrowLeft`, `ArrowRight`, `onClick`, `onSelect`, `Backspace`, and `Delete`.
+- 4-layer IME/CJK composition guard (`compositionstart`/`end`, `isComposing`, `keyCode === 229`, `< 50ms` Safari post-composition guard).
+- Automatic clipboard image-filename dedupe (`shouldSkipSyntheticFilenamePaste`).
+
+### Compound Components
+- `<PromptBox>`: Context provider + drag/drop root (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`). Accepts render-prop `children={(ctx) => ...}`.
+- `<PromptBox.Input>`: Auto-resizing `<textarea>` (`autoResize = true`, `minRows`, `maxRows`).
+- `<PromptBox.HighlightOverlay>`: Mirror backdrop synced to textarea typography, size, and scroll (`tokenClassName`, `unstyled`), rendering `<mark data-token-kind="mention|command|paste">`.
+- `<PromptBox.Trigger char="@" />`: Inserts trigger char at safe boundary (`data-active`, `data-promptbox-trigger`).
+- `<PromptBox.Popover>`: Combobox listbox (`portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`). Supports outside-click dismiss, `onMouseMove` hover sync, `scrollIntoView({ block: "nearest" })`, CSS vars `--promptbox-caret-top` / `--promptbox-caret-left` / `--promptbox-caret-height`, and render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.
+- `<PromptBox.Attachments>`: Renders inline atomic chips (`showTokens = true`), tray `PasteAttachment` items (Preview toggle, Expand, Remove), and file/image `<img>` thumbnails (`data-attachment-preview="true"`).
+- `<PromptBox.Chip token={...} />`: Individual removable/expandable chip.

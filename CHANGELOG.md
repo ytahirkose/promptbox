@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-05
+
+### Fixed
+- **P0-1 Infinite Re-render Loop**: `PromptEngine.updateOptions()` now structurally compares `triggers` configuration keys and item entries rather than array/function references, stores inline callbacks without spurious commits, and bails out of `commit()` when snapshots are unchanged.
+- **P0-2 React `<StrictMode>` Double-Invocation**: `usePromptBox` owns its internal engine via lazy `useState` and cleanly separates `abortPendingSearches()` / `resume()` from listener teardown so `useSyncExternalStore` stays wired across StrictMode mount/cleanup/remount cycles.
+- **P0-3 Structured History & Failed Async Submit Rollback**: `PromptHistory` stores deep-cloned `PromptToken[]` snapshots preserving `@mention` and `PasteToken` chips on `ArrowUp`/`ArrowDown` and draft recovery. `engine.submit()` guards against concurrent double submits (`isSubmitting`) and restores pre-submit tokens, attachments, and undo stack when `onSubmit` throws or returns/resolves to `false`.
+- **P0-4 Caret-Anchored Reconciliation & Atomic Navigation**: `reconcileTextChange` anchors insertions/deletions to `selectionOffset` (fixing `@@app.ts` prefix teleportation), added `deleteForward` for atomic `Delete` key removal, and snapped `ArrowLeft`, `ArrowRight`, `onClick`, and `onSelect` outside atomic chip spans.
+- **P0-5 Blob URL Leaks**: `removeAttachment()`, `clear({ clearAttachments: true })`, and `destroy()`/`dispose()` revoke `blob:` `previewUrl` entries via `URL.revokeObjectURL`.
+- **P0-6 Stable Ref Merging**: `usePromptBox` caches merged `<textarea>` ref callbacks per user ref identity so typing never tears down or re-attaches refs.
+
+### Added
+- **Smart Paste Tray Mode (`pasteMode?: "tray" | "inline"`, default `"tray"`)**: Collapsed pastes become `PasteAttachment` items (`kind: "paste"`, `label`, `lineCount`, `charCount`, `pasteKind`, `content`) in `<PromptBox.Attachments>` with **Preview**, **Expand**, and **Remove** actions while keeping `"inline"` mode fully supported.
+- **`<PromptBox.HighlightOverlay />`**: Zero-dependency scroll- and metric-synced mirror overlay painting pill highlights (`data-token-kind="mention|command|paste"`) behind inline tokens using `getTokenSpans()`.
+- **Auto-Resize `<PromptBox.Input>`**: Smooth automatic height growth between `minRows` and `maxRows` (`autoResize = true` by default).
+- **Caret-Following & Portal Popover**: Added `getCaretCoordinates(textarea, offset)` (`src/core/caret.ts`), optional `portal?: boolean | HTMLElement` and `followCaret` on `<PromptBox.Popover>`, outside-click dismiss, `onMouseMove` hover selection sync, and `scrollIntoView({ block: "nearest" })`.
+- **Production Form & File Validation**: Added `disabled`, `readOnly`, controlled `value` / `defaultValue`, `clearOnSubmit`, `allowConcurrentSubmit`, `maxFiles`, `maxFileSize`, `accept` (`onFileRejected`), clipboard image-filename dedupe (`shouldSkipSyntheticFilenamePaste`), and `<img>` thumbnail rendering in `<PromptBox.Attachments>`.
+- **Distribution & Tooling**: Added `registry/prompt-composer.json` (shadcn v4 block), standalone `demo/index.html` playground, `llms-full.txt`, expanded `llms.txt`, `sourcemap: true`, `npm run size` script, and package exports for `./llms.txt` and `./package.json`.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

@@ -1,4 +1,11 @@
-import type { PasteKind, PasteToken, PromptAttachment } from "../types.js";
+import type {
+  FileAttachment,
+  PasteAttachment,
+  PasteKind,
+  PasteToken,
+  PromptAttachment,
+  RejectedFile,
+} from "../types.js";
 import { countLines, createId } from "./tokens.js";
 
 export interface AnalyzePasteOptions {
@@ -13,6 +20,7 @@ export interface AnalyzePasteOptions {
 export interface AnalyzePasteResult {
   shouldCollapse: boolean;
   token?: PasteToken;
+  attachment?: PasteAttachment;
   text: string;
 }
 
@@ -34,6 +42,46 @@ const CODE_SIGNALS = [
   /\bSELECT\b[\s\S]+\bFROM\b/i,
   /#include\s+[<"]/,
 ];
+
+/** Type guard checking if a `PromptAttachment` is a collapsed `PasteAttachment`. */
+export function isPasteAttachment(
+  attachment: PromptAttachment,
+): attachment is PasteAttachment {
+  return attachment.kind === "paste";
+}
+
+/** Type guard checking if a `PromptAttachment` is a `FileAttachment`. */
+export function isFileAttachment(
+  attachment: PromptAttachment,
+): attachment is FileAttachment {
+  return attachment.kind !== "paste";
+}
+
+/** Revoke a `blob:` preview URL on a `FileAttachment` safely in browser or SSR. */
+export function revokeAttachmentPreviewUrl(attachment: PromptAttachment): void {
+  if (
+    isFileAttachment(attachment) &&
+    attachment.previewUrl &&
+    attachment.previewUrl.startsWith("blob:") &&
+    typeof URL !== "undefined" &&
+    typeof URL.revokeObjectURL === "function"
+  ) {
+    URL.revokeObjectURL(attachment.previewUrl);
+  }
+}
+
+/** Convert a `PasteAttachment` to an equivalent `PasteToken` shape. */
+export function pasteAttachmentToToken(attachment: PasteAttachment): PasteToken {
+  return {
+    id: attachment.id,
+    kind: "paste",
+    pasteKind: attachment.pasteKind,
+    text: attachment.content,
+    lines: attachment.lineCount,
+    chars: attachment.charCount,
+    label: attachment.label,
+  };
+}
 
 /** Normalize pasted line endings and strip null bytes safely. */
 export function normalizePastedText(raw: string): string {
@@ -78,7 +126,7 @@ export function classifyPasteKind(text: string): PasteKind {
 
 /**
  * Analyze pasted plain text and collapse large payloads into a structured
- * `PasteToken` (`JSON`, `Code`, `Log`, or `Pasted text`) when thresholds are met.
+ * `PasteToken` / `PasteAttachment` (`JSON`, `Code`, `Log`, or `Pasted text`) when thresholds are met.
  */
 export function analyzePaste(
   rawText: string,
@@ -104,17 +152,30 @@ export function analyzePaste(
 
   const pasteKind = classifyPasteKind(text);
   const unit = lines === 1 ? "line" : "lines";
+  const label = `${pasteKind} · ${lines} ${unit}`;
+  const id = createId("paste");
+
   const token: PasteToken = {
-    id: createId("paste"),
+    id,
     kind: "paste",
     pasteKind,
     text,
     lines,
     chars,
-    label: `${pasteKind} · ${lines} ${unit}`,
+    label,
   };
 
-  return { shouldCollapse: true, token, text };
+  const attachment: PasteAttachment = {
+    id,
+    kind: "paste",
+    label,
+    lineCount: lines,
+    charCount: chars,
+    pasteKind,
+    content: text,
+  };
+
+  return { shouldCollapse: true, token, attachment, text };
 }
 
 /**
@@ -123,7 +184,7 @@ export function analyzePaste(
  */
 export function extractFilesFromClipboard(
   dataTransfer: DataTransfer | null | undefined,
-): PromptAttachment[] {
+): FileAttachment[] {
   if (!dataTransfer) return [];
 
   const collected: File[] = [];
@@ -155,6 +216,7 @@ export function extractFilesFromClipboard(
 
   return collected.map((file) => ({
     id: createId("att"),
+    kind: "file" as const,
     name: file.name || "attachment",
     type: file.type || "application/octet-stream",
     size: file.size,
@@ -164,4 +226,133 @@ export function extractFilesFromClipboard(
         ? URL.createObjectURL(file)
         : undefined,
   }));
+}
+
+const IMAGE_FILENAME_RE =
+  /^[\w.-]+\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+
+/**
+ * Detect whether `text/plain` in a clipboard paste is just a synthetic filename
+ * mirroring an attached image `File` (common when copying image files in Finder/Chrome).
+ */
+export function shouldSkipSyntheticFilenamePaste(
+  plainText: string,
+  files: readonly FileAttachment[],
+): boolean {
+  if (files.length === 0) return false;
+  const imageFiles = files.filter((f) => f.type.startsWith("image/"));
+  if (imageFiles.length === 0) return false;
+
+  const trimmed = plainText.trim();
+  if (trimmed.length === 0) return false;
+
+  const lines = trimmed
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+
+  return lines.every((line) => {
+    const lowerLine = line.toLowerCase();
+    return imageFiles.some((img) => {
+      const lowerName = img.name.trim().toLowerCase();
+      if (!lowerName) return false;
+      if (lowerName === "attachment" && IMAGE_FILENAME_RE.test(lowerLine)) {
+        return true;
+      }
+      return (
+        lowerLine === lowerName ||
+        lowerLine.endsWith(`/${lowerName}`) ||
+        lowerLine.endsWith(`\\${lowerName}`)
+      );
+    });
+  });
+}
+
+/** Check whether a file satisfies an HTML-style `accept` constraint. */
+export function matchesAccept(
+  file: Pick<FileAttachment, "name" | "type">,
+  accept?: string | readonly string[],
+): boolean {
+  if (!accept) return true;
+  const rawTokens: readonly string[] =
+    typeof accept === "string" ? accept.split(",") : accept;
+  const patterns = rawTokens.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (patterns.length === 0) return true;
+
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+
+  return patterns.some((pattern) => {
+    if (pattern === "*" || pattern === "*/*") return true;
+    if (pattern.startsWith(".")) return name.endsWith(pattern);
+    if (pattern.endsWith("/*")) {
+      return mime.startsWith(pattern.slice(0, -1));
+    }
+    return mime === pattern;
+  });
+}
+
+export interface AttachmentValidationOptions {
+  maxFiles?: number;
+  maxFileSize?: number;
+  accept?: string | readonly string[];
+}
+
+/** Validate incoming attachments against `accept`, `maxFileSize`, and `maxFiles`. */
+export function validateAttachments(
+  incoming: readonly PromptAttachment[],
+  existing: readonly PromptAttachment[],
+  options: AttachmentValidationOptions,
+): { accepted: PromptAttachment[]; rejected: RejectedFile[] } {
+  const accepted: PromptAttachment[] = [];
+  const rejected: RejectedFile[] = [];
+
+  const existingFileCount = existing.filter(isFileAttachment).length;
+  let acceptedFileCount = 0;
+
+  for (const item of incoming) {
+    if (isPasteAttachment(item)) {
+      accepted.push(item);
+      continue;
+    }
+
+    if (options.accept && !matchesAccept(item, options.accept)) {
+      revokeAttachmentPreviewUrl(item);
+      rejected.push({
+        file: item,
+        reason: "accept",
+        message: `File "${item.name}" does not match accepted types.`,
+      });
+      continue;
+    }
+
+    if (options.maxFileSize !== undefined && item.size > options.maxFileSize) {
+      revokeAttachmentPreviewUrl(item);
+      rejected.push({
+        file: item,
+        reason: "maxFileSize",
+        message: `File "${item.name}" exceeds max file size (${options.maxFileSize} bytes).`,
+      });
+      continue;
+    }
+
+    if (
+      options.maxFiles !== undefined &&
+      existingFileCount + acceptedFileCount >= options.maxFiles
+    ) {
+      revokeAttachmentPreviewUrl(item);
+      rejected.push({
+        file: item,
+        reason: "maxFiles",
+        message: `Maximum file count (${options.maxFiles}) reached.`,
+      });
+      continue;
+    }
+
+    acceptedFileCount++;
+    accepted.push(item);
+  }
+
+  return { accepted, rejected };
 }

@@ -5,6 +5,7 @@ export type {
   PromptBoxAttachmentsProps,
   PromptBoxAttachmentsRenderProps,
   PromptBoxChipProps,
+  PromptBoxHighlightOverlayProps,
   PromptBoxInputProps,
   PromptBoxPopoverProps,
   PromptBoxPopoverRenderProps,
