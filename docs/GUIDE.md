@@ -1,9 +1,9 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.0.0** — zero-dependency headless AI prompt composer (`10,203 B` min+gzip core / `14,815 B` min+gzip with React 18/19 bindings).
+Complete guide for **`promptbox` v1.1.0** — zero-dependency headless AI prompt composer (`~10 KB` min+gzip core / `~16 KB` min+gzip with React 18/19 bindings).
 
-- **[Live Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
-- **[Changelog →](../CHANGELOG.md)**
+- **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
+- **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
 
 ---
 
@@ -14,7 +14,8 @@ Complete guide for **`promptbox` v1.0.0** — zero-dependency headless AI prompt
 | Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~10 KB core / ~14.5 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
-| Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced `<mark>`)** |
+| Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
+| Interactive token preview (`TokenPreview`) | No | Fragile | Custom | **Built-in (`onTokenClick`/`onTokenHover`)** |
 | Smart Paste-Collapse (`tray` & `inline`) | No | No | Custom plugin | **Built-in (`JSON`/`Code`/`Log`)** |
 | IME / CJK Enter safety (JA/ZH/KO) | Manual | Notoriously buggy | Partial | **Built-in (4-layer guard)** |
 | `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
@@ -154,6 +155,8 @@ export function AiPromptBar({
               )
             }
           </PromptBox.Popover>
+
+          <PromptBox.TokenPreview portal />
         </>
       )}
     </PromptBox>
@@ -178,10 +181,11 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 3. `keyCode === 229`
 4. Safari/WebKit's `< 50ms` post-`compositionend` timing window
 
-### 3. `<PromptBox.HighlightOverlay />` Alignment & Zero Ghosting
+### 3. `<PromptBox.HighlightOverlay />` Alignment, Zero Ghosting & Interactive Inspection
 `<PromptBox.HighlightOverlay />` mirrors every layout-affecting computed CSS property (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `wordSpacing`, `tabSize`, `whiteSpace`, `wordBreak`, `overflowWrap`, `padding`, `border`, `clientWidth`, `clientHeight`, `scrollTop`, `scrollLeft`) from `<PromptBox.Input />` via `ResizeObserver` + passive `scroll`.
-- Text spans and `<mark data-token-kind="mention|command|paste">` always render with `color: transparent` so **only** pill backgrounds paint behind the `<textarea>` — guaranteeing zero subpixel text ghosting across macOS, Windows, Linux, and browser zoom levels.
-- **Rule:** Never add horizontal `padding` or `margin` to `<mark data-token-kind>` inside the overlay; doing so shifts character widths out of sync with the `<textarea>` caret.
+- Plain-text spans and wrapper elements keep `pointerEvents: "none"` and `color: transparent` so typing, cursor placement, and text selection pass through cleanly to `<textarea>`.
+- Rendered atomic token `<span>` chips (`data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) set `pointerEvents: "auto"` and `cursor: "pointer"` so clicking opens `<PromptBox.TokenPreview />` and fires `onTokenClick` / `onTokenHover` without breaking normal typing.
+- **Rule:** Never add horizontal `padding` or `margin` to `[data-token-kind]` inside the overlay; doing so shifts character widths out of sync with the `<textarea>` caret.
 
 ### 4. Keyboard Shortcuts & Atomic Navigation
 
@@ -206,14 +210,17 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 ## Compound Components & Hook Reference (`promptbox/react`)
 
 ### `<PromptBox>`
-Accepts all `PromptBoxOptions` plus `engine?: PromptEngine` and `children` (`ReactNode | ((ctx: UsePromptBoxReturn) => ReactNode)`).
+Accepts all `PromptBoxOptions` plus `engine?: PromptEngine`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`, and `children` (`ReactNode | ((ctx: UsePromptBoxReturn) => ReactNode)`).
 Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`.
 
 ### `<PromptBox.Input>`
 Props: `autoResize?: boolean` (default `true`), `minRows?: number`, `maxRows?: number` (default `8`), plus standard `<textarea>` attributes. Exposes ARIA `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`.
 
 ### `<PromptBox.HighlightOverlay>`
-Props: `tokenClassName?: string | ((token: AtomicToken) => string)`, `unstyled?: boolean`.
+Props: `tokenClassName?: string | ((token: AtomicToken) => string)`, `unstyled?: boolean`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`. Renders hit-testable token `<span>` chips (`pointerEvents: "auto"`, `cursor: "pointer"`, `data-promptbox-token-id={token.id}`) while keeping wrapper and plain text `pointerEvents: "none"`.
+
+### `<PromptBox.TokenPreview>`
+Floating/anchored inspection card rendered when `activePreviewToken` is set (supports `portal?: boolean | HTMLElement`, `unstyled?: boolean`, and `renderToken?: (token, { remove, close }) => ReactNode`). Default card displays trigger badge, label, canonical value, `token.data` / `meta` metadata & snippet, **Remove Token**, and **Close** (`×`), dismissing cleanly on `Escape` or outside click.
 
 ### `<PromptBox.Trigger>`
 Props: `char?: string` (default `"@"`). Exposes `data-promptbox-trigger="true"`, `data-active="true|false"`, `aria-pressed`.
@@ -226,7 +233,7 @@ Automatically exposes CSS vars `--promptbox-caret-top`, `--promptbox-caret-left`
 `<PromptBox.Attachments showTokens={true}>` renders inline atomic chips, tray `PasteAttachment` items (Preview / Expand / Remove), and `<img>` file thumbnails, or accepts a render-prop `{ tokens, attachments, removeToken, expandPaste, removeAttachment }`.
 
 ### `usePromptBox(options)`
-Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger }`.
+Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 ---
 

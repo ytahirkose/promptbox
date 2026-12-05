@@ -25,6 +25,7 @@ import type {
   AtomicToken,
   CaretCoordinates,
   PromptAttachment,
+  TokenPreviewRect,
   TriggerItem,
 } from "../types.js";
 import { usePromptBox } from "./usePromptBox.js";
@@ -94,6 +95,8 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       onChange,
       onFilesAdded,
       onFileRejected,
+      onTokenClick,
+      onTokenHover,
       ...divProps
     } = props;
 
@@ -124,6 +127,8 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       onChange,
       onFilesAdded,
       onFileRejected,
+      onTokenClick,
+      onTokenHover,
     });
 
     const content = typeof children === "function" ? children(ctx) : children;
@@ -207,10 +212,20 @@ const PromptBoxInput = forwardRef<HTMLTextAreaElement, PromptBoxInputProps>(
 
 export interface PromptBoxHighlightOverlayProps
   extends HTMLAttributes<HTMLDivElement> {
-  /** Class name (or resolver) applied to inline `mention`, `command`, or `paste` highlight marks. */
+  /** Class name (or resolver) applied to inline `mention`, `command`, or `paste` highlight chips. */
   tokenClassName?: string | ((token: AtomicToken) => string);
   /** Disable minimal default pill background colors so custom CSS/Tailwind styles apply cleanly. */
   unstyled?: boolean;
+  /** Callback fired when a rendered inline token `<span>` chip is clicked. */
+  onTokenClick?: (
+    token: AtomicToken,
+    event: ReactMouseEvent<HTMLElement>,
+  ) => void;
+  /** Callback fired when hovering or leaving a rendered inline token `<span>` chip. */
+  onTokenHover?: (
+    token: AtomicToken | null,
+    event?: ReactMouseEvent<HTMLElement>,
+  ) => void;
 }
 
 const DEFAULT_TOKEN_MARK_STYLES: Record<AtomicToken["kind"], CSSProperties> = {
@@ -268,7 +283,14 @@ const PromptBoxHighlightOverlay = forwardRef<
   HTMLDivElement,
   PromptBoxHighlightOverlayProps
 >(function PromptBoxHighlightOverlay(
-  { tokenClassName, unstyled = false, style, ...rest },
+  {
+    tokenClassName,
+    unstyled = false,
+    onTokenClick,
+    onTokenHover,
+    style,
+    ...rest
+  },
   forwardedRef,
 ) {
   const ctx = usePromptBoxContext();
@@ -353,6 +375,7 @@ const PromptBoxHighlightOverlay = forwardRef<
       style={{
         position: "absolute",
         inset: 0,
+        zIndex: 20,
         pointerEvents: "none",
         overflow: "hidden",
         whiteSpace: "pre-wrap",
@@ -371,30 +394,62 @@ const PromptBoxHighlightOverlay = forwardRef<
             <span
               key={span.token.id}
               data-token-kind="text"
-              style={{ color: "transparent" }}
+              style={{ color: "transparent", pointerEvents: "none" }}
             >
               {span.display}
             </span>
           );
         }
+        const token = span.token;
         const resolvedClass =
           typeof tokenClassName === "function"
-            ? tokenClassName(span.token)
+            ? tokenClassName(token)
             : tokenClassName;
         return (
-          <mark
-            key={span.token.id}
-            data-token-kind={span.token.kind}
-            data-token-id={span.token.id}
+          <span
+            key={token.id}
+            data-token-kind={token.kind}
+            data-token-id={token.id}
+            data-promptbox-token-id={token.id}
             className={resolvedClass}
-            style={
-              unstyled
+            style={{
+              ...(unstyled
                 ? { backgroundColor: "transparent", color: "transparent" }
-                : DEFAULT_TOKEN_MARK_STYLES[span.token.kind]
-            }
+                : DEFAULT_TOKEN_MARK_STYLES[token.kind]),
+              pointerEvents: "auto",
+              cursor: "pointer",
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTokenClick?.(token, e);
+              ctx.onTokenClick(token, e);
+              if (!e.defaultPrevented) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                ctx.inspectToken(token, {
+                  top: rect.top,
+                  left: rect.left,
+                  bottom: rect.bottom,
+                  right: rect.right,
+                  width: rect.width,
+                  height: rect.height,
+                });
+              }
+            }}
+            onMouseEnter={(e) => {
+              onTokenHover?.(token, e);
+              ctx.onTokenHover(token, e);
+            }}
+            onMouseLeave={(e) => {
+              onTokenHover?.(null, e);
+              ctx.onTokenHover(null, e);
+            }}
+            onBlur={() => {
+              onTokenHover?.(null);
+              ctx.onTokenHover(null);
+            }}
           >
             {span.display}
-          </mark>
+          </span>
         );
       })}
       {ctx.state.displayText.endsWith("\n") ? "\u200b" : null}
@@ -817,6 +872,342 @@ const PromptBoxAttachments = forwardRef<
   );
 });
 
+export interface PromptBoxTokenPreviewHelpers {
+  remove: () => void;
+  close: () => void;
+  rect: TokenPreviewRect;
+}
+
+export interface PromptBoxTokenPreviewProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
+  /** Custom renderer invoked when an inline token is inspected. */
+  renderToken?: (
+    token: AtomicToken,
+    helpers: { remove: () => void; close: () => void },
+  ) => ReactNode;
+  /** Render the floating preview card via React portal into `document.body` or a specific container. */
+  portal?: boolean | HTMLElement;
+  /** Disable minimal default card styles so custom CSS/Tailwind classes control appearance. */
+  unstyled?: boolean;
+  /** Optional custom children or render function. */
+  children?:
+    | ReactNode
+    | ((
+        token: AtomicToken,
+        helpers: { remove: () => void; close: () => void },
+      ) => ReactNode);
+}
+
+function getTokenMetadata(token: AtomicToken): Record<string, unknown> | undefined {
+  if (token.data && Object.keys(token.data).length > 0) {
+    return token.data;
+  }
+  if ("meta" in token && token.meta && Object.keys(token.meta).length > 0) {
+    return token.meta;
+  }
+  return undefined;
+}
+
+export const PromptBoxTokenPreview = forwardRef<
+  HTMLDivElement,
+  PromptBoxTokenPreviewProps
+>(function PromptBoxTokenPreview(
+  { renderToken, portal = false, unstyled = false, style, children, ...rest },
+  forwardedRef,
+) {
+  const ctx = usePromptBoxContext();
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const activePreview = ctx.activePreviewToken;
+
+  const setRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      previewRef.current = node;
+      assignRef(forwardedRef, node);
+    },
+    [forwardedRef],
+  );
+
+  useEffect(() => {
+    if (!activePreview || typeof document === "undefined") return;
+
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        ctx.dismissTokenPreview();
+      }
+    };
+
+    const handlePointerDown = (e: globalThis.MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (previewRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest("[data-promptbox-token-id]")
+      ) {
+        return;
+      }
+      ctx.dismissTokenPreview();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [activePreview, ctx]);
+
+  if (!activePreview) {
+    return null;
+  }
+
+  const { token, rect } = activePreview;
+  const helpers = {
+    remove: () => {
+      ctx.removeToken(token.id);
+      ctx.dismissTokenPreview();
+    },
+    close: () => {
+      ctx.dismissTokenPreview();
+    },
+  };
+
+  const anchorTop = (rect.bottom || rect.top + rect.height) + 8;
+  const anchorLeft = Math.max(8, rect.left);
+
+  const defaultCardStyle: CSSProperties = unstyled
+    ? {}
+    : {
+        backgroundColor: "#0f172a",
+        color: "#f8fafc",
+        border: "1px solid rgba(148, 163, 184, 0.28)",
+        borderRadius: "10px",
+        padding: "12px",
+        boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+        minWidth: "240px",
+        maxWidth: "360px",
+        fontSize: "12px",
+        lineHeight: 1.45,
+      };
+
+  const tokenData = getTokenMetadata(token);
+  const snippetText =
+    tokenData && typeof tokenData.snippet === "string"
+      ? tokenData.snippet
+      : tokenData && typeof tokenData.preview === "string"
+        ? tokenData.preview
+        : null;
+  const descriptionText =
+    tokenData && typeof tokenData.description === "string"
+      ? tokenData.description
+      : null;
+  const extraMetaEntries = tokenData
+    ? Object.entries(tokenData).filter(
+        ([k, v]) =>
+          k !== "snippet" &&
+          k !== "preview" &&
+          k !== "description" &&
+          v !== undefined,
+      )
+    : [];
+
+  let body: ReactNode;
+  if (typeof renderToken === "function") {
+    body = renderToken(token, helpers);
+  } else if (typeof children === "function") {
+    body = children(token, helpers);
+  } else if (children !== undefined) {
+    body = children;
+  } else {
+    body = (
+      <div style={{ display: "grid", gap: "8px" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+            <span
+              data-token-preview-trigger="true"
+              style={
+                unstyled
+                  ? undefined
+                  : {
+                      display: "inline-flex",
+                      alignItems: "center",
+                      padding: "1px 6px",
+                      borderRadius: "999px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      backgroundColor: "rgba(96, 165, 250, 0.2)",
+                      color: "#93c5fd",
+                    }
+              }
+            >
+              {token.kind === "paste" ? token.pasteKind : token.trigger}
+            </span>
+            <strong
+              data-token-preview-label="true"
+              style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {token.label}
+            </strong>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={helpers.close}
+            style={
+              unstyled
+                ? undefined
+                : {
+                    border: "none",
+                    background: "rgba(255, 255, 255, 0.08)",
+                    color: "inherit",
+                    borderRadius: "6px",
+                    padding: "2px 7px",
+                    cursor: "pointer",
+                    fontSize: "12px",
+                  }
+            }
+          >
+            ×
+          </button>
+        </div>
+
+        {token.kind !== "paste" && token.value !== token.label ? (
+          <div
+            data-token-preview-value="true"
+            style={
+              unstyled
+                ? undefined
+                : {
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    fontSize: "11px",
+                    color: "#94a3b8",
+                    wordBreak: "break-all",
+                  }
+            }
+          >
+            {token.value}
+          </div>
+        ) : null}
+
+        {descriptionText ? (
+          <p
+            data-token-preview-description="true"
+            style={unstyled ? undefined : { margin: 0, color: "#cbd5e1" }}
+          >
+            {descriptionText}
+          </p>
+        ) : null}
+
+        {token.kind === "paste" ? (
+          <div data-token-preview-paste-meta="true" style={unstyled ? undefined : { color: "#cbd5e1", fontSize: "11px" }}>
+            {token.lines} lines · {token.chars} chars
+          </div>
+        ) : null}
+
+        {extraMetaEntries.length > 0 ? (
+          <div
+            data-token-preview-meta="true"
+            style={unstyled ? undefined : { display: "grid", gap: "3px", fontSize: "11px" }}
+          >
+            {extraMetaEntries.map(([k, v]) => (
+              <div key={k}>
+                <span style={unstyled ? undefined : { color: "#94a3b8" }}>{k}: </span>
+                <code>{typeof v === "string" ? v : JSON.stringify(v)}</code>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {token.kind === "paste" || snippetText ? (
+          <pre
+            data-token-preview-snippet="true"
+            style={
+              unstyled
+                ? undefined
+                : {
+                    margin: 0,
+                    padding: "8px",
+                    borderRadius: "6px",
+                    backgroundColor: "#020617",
+                    border: "1px solid rgba(148, 163, 184, 0.2)",
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    fontSize: "11px",
+                    color: "#bae6fd",
+                    maxHeight: "140px",
+                    overflow: "auto",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                  }
+            }
+          >
+            {token.kind === "paste" ? token.text.slice(0, 400) : snippetText}
+          </pre>
+        ) : null}
+
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: "6px" }}>
+          <button
+            type="button"
+            data-token-preview-remove="true"
+            onClick={helpers.remove}
+            style={
+              unstyled
+                ? undefined
+                : {
+                    border: "1px solid rgba(248, 113, 113, 0.45)",
+                    backgroundColor: "rgba(239, 68, 68, 0.16)",
+                    color: "#fecaca",
+                    borderRadius: "6px",
+                    padding: "4px 9px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }
+            }
+          >
+            Remove Token
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const cardEl = (
+    <div
+      ref={setRefs}
+      role="dialog"
+      aria-label={`Inspect ${getTokenDisplayText(token)}`}
+      data-promptbox-token-preview="true"
+      data-token-kind={token.kind}
+      data-token-id={token.id}
+      style={{
+        position: "fixed",
+        top: anchorTop,
+        left: anchorLeft,
+        zIndex: 50,
+        ...defaultCardStyle,
+        ...style,
+      }}
+      {...rest}
+    >
+      {body}
+    </div>
+  );
+
+  if (portal && typeof document !== "undefined") {
+    const container = portal === true ? document.body : portal;
+    return createPortal(cardEl, container);
+  }
+
+  return cardEl;
+});
+
 /** Headless compound AI prompt composer components. */
 export const PromptBox = Object.assign(PromptBoxRoot, {
   Input: PromptBoxInput,
@@ -825,4 +1216,5 @@ export const PromptBox = Object.assign(PromptBoxRoot, {
   Popover: PromptBoxPopover,
   Attachments: PromptBoxAttachments,
   Chip: PromptBoxChip,
+  TokenPreview: PromptBoxTokenPreview,
 });

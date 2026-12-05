@@ -448,6 +448,7 @@ export class PromptEngine {
       value: item.value,
       label: item.label,
       meta: item.meta,
+      ...(item.data ? { data: item.data } : {}),
     };
 
     const trailingSpace = match.trigger.insertTrailingSpace ?? true;

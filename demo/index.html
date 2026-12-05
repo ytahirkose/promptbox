@@ -3,7 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>promptbox v1.0.0 — Cursor / Claude AI Prompt Playground</title>
+    <title>promptbox v1.1.0 — Live React 19 AI Prompt Playground</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "react": "https://esm.sh/react@19.1.0",
+          "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+          "react-dom": "https://esm.sh/react-dom@19.1.0",
+          "react-dom/client": "https://esm.sh/react-dom@19.1.0/client"
+        }
+      }
+    </script>
     <style>
       :root {
         color-scheme: dark;
@@ -16,6 +26,7 @@
         --accent: #60a5fa;
         --accent-purple: #c084fc;
         --accent-amber: #fbbf24;
+        --ok: #4ade80;
       }
       * {
         box-sizing: border-box;
@@ -29,7 +40,7 @@
         padding: 32px 20px 72px;
       }
       .shell {
-        max-width: 940px;
+        max-width: 960px;
         margin: 0 auto;
         display: grid;
         gap: 20px;
@@ -43,17 +54,32 @@
       }
       .brand {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
       }
       .badge {
         font-size: 11px;
         font-weight: 600;
-        padding: 3px 8px;
+        padding: 3px 9px;
         border-radius: 999px;
         background: rgba(96, 165, 250, 0.14);
         border: 1px solid rgba(96, 165, 250, 0.35);
         color: var(--accent);
+      }
+      .status-badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: rgba(74, 222, 128, 0.14);
+        border: 1px solid rgba(74, 222, 128, 0.38);
+        color: #86efac;
+      }
+      .status-badge[data-mode="fallback"] {
+        background: rgba(251, 191, 36, 0.14);
+        border-color: rgba(251, 191, 36, 0.4);
+        color: #fde68a;
       }
       h1 {
         margin: 0;
@@ -131,7 +157,7 @@
       .tray:empty {
         display: none;
       }
-      .chip {
+      .tray [data-token-kind] {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -142,26 +168,26 @@
         background: var(--panel-2);
         max-width: 100%;
       }
-      .chip[data-token-kind="mention"] {
+      .tray [data-token-kind="mention"] {
         border-color: rgba(96, 165, 250, 0.35);
         color: #bfdbfe;
       }
-      .chip[data-token-kind="command"] {
+      .tray [data-token-kind="command"] {
         border-color: rgba(192, 132, 252, 0.35);
         color: #e9d5ff;
       }
-      .chip[data-token-kind="paste"] {
+      .tray [data-token-kind="paste"] {
         border-color: rgba(251, 191, 36, 0.35);
         color: #fde68a;
         flex-wrap: wrap;
       }
-      .chip img {
+      .tray img {
         width: 20px;
         height: 20px;
         border-radius: 4px;
         object-fit: cover;
       }
-      .chip button {
+      .tray button {
         border: 0;
         background: rgba(255, 255, 255, 0.08);
         color: inherit;
@@ -170,10 +196,10 @@
         font-size: 11px;
         cursor: pointer;
       }
-      .chip button:hover {
+      .tray button:hover {
         background: rgba(255, 255, 255, 0.16);
       }
-      .chip pre {
+      .tray pre {
         width: 100%;
         margin: 6px 0 2px;
         padding: 8px;
@@ -187,7 +213,6 @@
       .editor-wrap {
         position: relative;
       }
-      /* Identical typography, box metrics, and wrap behavior eliminate subpixel text ghosting */
       .editor-shared {
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         font-size: 14px;
@@ -211,6 +236,7 @@
         position: absolute;
         top: 0;
         left: 0;
+        z-index: 20;
         pointer-events: none;
         overflow: hidden;
         color: transparent;
@@ -218,27 +244,30 @@
         user-select: none;
         -webkit-user-select: none;
       }
-      .highlight-overlay span,
-      .highlight-overlay mark {
+      .highlight-overlay span {
         color: transparent !important;
         font: inherit;
         letter-spacing: inherit;
         word-spacing: inherit;
         white-space: inherit;
       }
-      .highlight-overlay mark[data-token-kind="mention"] {
+      .highlight-overlay [data-promptbox-token-id]:hover {
+        filter: brightness(1.3);
+        outline: 1px solid rgba(147, 197, 253, 0.5);
+      }
+      .highlight-overlay [data-token-kind="mention"] {
         background: rgba(96, 165, 250, 0.24);
         border-radius: 4px;
         box-decoration-break: clone;
         -webkit-box-decoration-break: clone;
       }
-      .highlight-overlay mark[data-token-kind="command"] {
+      .highlight-overlay [data-token-kind="command"] {
         background: rgba(192, 132, 252, 0.24);
         border-radius: 4px;
         box-decoration-break: clone;
         -webkit-box-decoration-break: clone;
       }
-      .highlight-overlay mark[data-token-kind="paste"] {
+      .highlight-overlay [data-token-kind="paste"] {
         background: rgba(251, 191, 36, 0.24);
         border-radius: 4px;
         box-decoration-break: clone;
@@ -275,7 +304,7 @@
       .popover {
         position: absolute;
         z-index: 40;
-        width: 300px;
+        width: 320px;
         max-height: 240px;
         overflow-y: auto;
         border-radius: 12px;
@@ -308,6 +337,15 @@
       .option span.desc {
         color: var(--muted);
         font-size: 11px;
+      }
+      .token-preview-card {
+        width: min(380px, calc(100vw - 24px));
+        border-radius: 12px;
+        border: 1px solid rgba(96, 165, 250, 0.4);
+        background: #0f172a;
+        color: var(--text);
+        padding: 12px;
+        box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65);
       }
       .grid {
         display: grid;
@@ -378,21 +416,6 @@
         white-space: pre-wrap;
         word-break: break-word;
       }
-      .json-view::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-      }
-      .json-view::-webkit-scrollbar-track {
-        background: #0d111a;
-        border-radius: 8px;
-      }
-      .json-view::-webkit-scrollbar-thumb {
-        background: #2b354d;
-        border-radius: 8px;
-      }
-      .json-view::-webkit-scrollbar-thumb:hover {
-        background: #3d4b6c;
-      }
       .json-fade {
         position: absolute;
         left: 0;
@@ -408,816 +431,657 @@
       .json-wrap[data-has-more="true"] .json-fade {
         opacity: 1;
       }
-      .error-banner {
+      .info-banner {
         display: none;
-        padding: 12px 14px;
+        padding: 10px 14px;
         border-radius: 10px;
-        border: 1px solid rgba(248, 113, 113, 0.45);
-        background: rgba(248, 113, 113, 0.12);
-        color: #fecaca;
-        font-size: 13px;
+        border: 1px solid rgba(251, 191, 36, 0.4);
+        background: rgba(251, 191, 36, 0.1);
+        color: #fde68a;
+        font-size: 12px;
+      }
+      .tip-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(96, 165, 250, 0.25);
+        background: rgba(96, 165, 250, 0.08);
+        font-size: 12px;
+        color: #bfdbfe;
       }
     </style>
   </head>
   <body>
-    <div class="shell">
-      <div id="loadError" class="error-banner"></div>
+    <div id="reactRoot"></div>
 
+    <div id="fallbackShell" class="shell" hidden>
+      <div id="fallbackBanner" class="info-banner"></div>
       <header>
         <div>
           <div class="brand">
             <h1>promptbox Playground</h1>
-            <span class="badge">v1.0.0 · Zero-Dep</span>
+            <span class="badge">v1.1.0 · Zero-Dep</span>
+            <span class="status-badge" data-mode="fallback">Pure Engine Fallback</span>
           </div>
           <p class="subtitle">
             Cursor / Claude-grade composer: <code>@files</code>, <code>/commands</code>, caret-following popover, HighlightOverlay, Smart Paste-Collapse &amp; undo/redo.
           </p>
         </div>
-
         <div class="toolbar">
-          <button id="btnSample" class="btn" type="button">Sample Prompt</button>
-          <button id="btnPasteJson" class="btn" type="button">Paste 80-Line JSON</button>
-          <button id="btnPasteLog" class="btn" type="button">Paste Error Log</button>
-          <button id="btnToggleMode" class="btn" type="button">Paste Mode: tray</button>
-          <button id="btnClear" class="btn" type="button">Clear</button>
+          <button id="fbSample" class="btn" type="button">Sample Prompt</button>
+          <button id="fbPasteJson" class="btn" type="button">Paste 80-Line JSON</button>
+          <button id="fbToggleMode" class="btn" type="button">Paste Mode: tray</button>
+          <button id="fbClear" class="btn" type="button">Clear</button>
         </div>
       </header>
 
-      <div id="composer" class="composer" data-dragging="false">
-        <div id="tray" class="tray"></div>
-
+      <div id="fbComposer" class="composer" data-dragging="false">
+        <div id="fbTray" class="tray"></div>
         <div class="editor-wrap">
-          <div id="highlightOverlay" class="editor-shared highlight-overlay" aria-hidden="true"></div>
+          <div id="fbOverlay" class="editor-shared highlight-overlay" aria-hidden="true"></div>
           <textarea
-            id="input"
+            id="fbInput"
             class="editor-shared prompt-input"
             rows="2"
             placeholder="Ask anything... Type @ for files, / for commands, or drop/paste files &amp; JSON"
           ></textarea>
-          <div id="popover" class="popover" role="listbox" hidden></div>
+          <div id="fbPopover" class="popover" role="listbox" hidden></div>
         </div>
-
         <div class="footer-bar">
           <div class="toolbar">
-            <button id="btnAt" class="btn" type="button">@ Files</button>
-            <button id="btnSlash" class="btn" type="button">/ Commands</button>
-            <span class="hints">Enter submit · Shift+Enter newline · ↑/↓ history · Cmd/Ctrl+Z undo</span>
+            <button id="fbAt" class="btn" type="button">@ Files</button>
+            <button id="fbSlash" class="btn" type="button">/ Commands</button>
+            <span class="hints">Enter submit · Shift+Enter newline · Cmd/Ctrl+Z undo</span>
           </div>
-          <button id="btnSubmit" class="btn btn-primary" type="button" disabled>Send</button>
+          <button id="fbSubmit" class="btn btn-primary" type="button" disabled>Send</button>
         </div>
       </div>
 
       <div class="grid">
         <div class="card">
-          <div class="card-header">
-            <h2>Live Payload (<code>getSubmitPayload()</code>)</h2>
-            <div class="card-actions">
-              <span id="liveScrollCue" class="scroll-cue" data-scrollable="false">Scroll ↕</span>
-              <button id="copyLiveJson" class="btn btn-sm" type="button">Copy JSON</button>
-            </div>
-          </div>
-          <div id="liveJsonWrap" class="json-wrap" data-has-more="false">
-            <pre id="liveJson" class="json-view">Initializing payload...</pre>
-            <div class="json-fade" aria-hidden="true"></div>
-          </div>
+          <div class="card-header"><h2>Live Payload</h2></div>
+          <div class="json-wrap"><pre id="fbLiveJson" class="json-view"></pre></div>
         </div>
-
         <div class="card">
-          <div class="card-header">
-            <h2>Last Submitted Payload</h2>
-            <div class="card-actions">
-              <span id="submittedScrollCue" class="scroll-cue" data-scrollable="false">Scroll ↕</span>
-              <button id="copySubmittedJson" class="btn btn-sm" type="button">Copy JSON</button>
-            </div>
-          </div>
-          <div id="submittedJsonWrap" class="json-wrap" data-has-more="false">
-            <pre id="submittedJson" class="json-view">Submit a prompt with Enter or Send...</pre>
-            <div class="json-fade" aria-hidden="true"></div>
-          </div>
+          <div class="card-header"><h2>Last Submitted Payload</h2></div>
+          <div class="json-wrap"><pre id="fbSubmittedJson" class="json-view">Submit a prompt with Enter or Send...</pre></div>
         </div>
       </div>
     </div>
 
     <script type="module">
-      function createInlineFallback() {
-        let counter = 0;
-        const uid = (p) => `${p}_${++counter}`;
-        const getDisplay = (tokens) =>
-          tokens
-            .map((t) =>
-              t.kind === "text" ? t.text : t.kind === "paste" ? `[${t.label}]` : `${t.trigger}${t.label}`,
-            )
-            .join("");
-        const getSerialized = (tokens) =>
-          tokens
-            .map((t) =>
-              t.kind === "text" ? t.text : t.kind === "paste" ? t.text : `${t.trigger}${t.value}`,
-            )
-            .join("");
-        return {
-          isPasteAttachment: (a) => Boolean(a && a.kind === "paste"),
-          extractFilesFromClipboard: () => [],
-          shouldSkipSyntheticFilenamePaste: () => false,
-          snapOffsetOutsideAtomicToken: (_tokens, offset) => offset,
-          getCaretCoordinates: (textarea) => ({
-            top: 8,
-            left: Math.min(120, (textarea.selectionStart ?? 0) * 8),
-            height: 22,
-          }),
-          getTokenSpans: (tokens) => {
-            let offset = 0;
-            return tokens.map((token) => {
-              const display =
-                token.kind === "text"
-                  ? token.text
-                  : token.kind === "paste"
-                    ? `[${token.label}]`
-                    : `${token.trigger}${token.label}`;
-              const span = { token, display, start: offset, end: offset + display.length };
-              offset += display.length;
-              return span;
-            });
-          },
-          createPromptEngine(opts = {}) {
-            let options = { ...opts };
-            let tokens = [];
-            let attachments = [];
-            let activeTrigger = null;
-            let triggerItems = [];
-            let activeItemIndex = 0;
-            let cursorOffset = 0;
-            const listeners = new Set();
-            const emit = () => listeners.forEach((fn) => fn());
-            const evalTrigger = () => {
-              const text = getDisplay(tokens).slice(0, cursorOffset);
-              const m = /(?:^|\s)([@/])([^\s]*)$/.exec(text);
-              const cfg = m && (options.triggers || []).find((t) => t.char === m[1]);
-              if (cfg && m) {
-                const startOffset = m.index + (m[0].length - m[1].length - m[2].length);
-                activeTrigger = { trigger: cfg, char: cfg.char, query: m[2], startOffset, endOffset: cursorOffset };
-                const q = m[2].toLowerCase();
-                triggerItems = Array.isArray(cfg.items)
-                  ? cfg.items.filter((it) => it.label.toLowerCase().includes(q)).slice(0, 8)
-                  : [];
-                activeItemIndex = 0;
-              } else {
-                activeTrigger = null;
-                triggerItems = [];
-              }
-            };
-            const api = {
-              subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
-              getSnapshot: () => ({
-                tokens,
-                attachments,
-                displayText: getDisplay(tokens),
-                serializedText: getSerialized(tokens),
-                cursorOffset,
-                isEmpty: tokens.length === 0 && attachments.length === 0,
-                activeTrigger,
-                triggerItems,
-                activeItemIndex,
-              }),
-              updateOptions: (next) => { options = { ...options, ...next }; },
-              setText(next, sel = next.length) {
-                tokens = next ? [{ id: uid("txt"), kind: "text", text: next }] : [];
-                cursorOffset = sel;
-                evalTrigger();
-                emit();
-              },
-              setCursorOffset(sel) { cursorOffset = sel; evalTrigger(); emit(); },
-              insertToken(tok, tokOpts) {
-                const full = { id: uid(tok.kind), ...tok };
-                tokens = [...tokens, full, ...(tokOpts?.trailingSpace !== false ? [{ id: uid("txt"), kind: "text", text: " " }] : [])];
-                cursorOffset = getDisplay(tokens).length;
-                evalTrigger();
-                emit();
-              },
-              openTrigger(char) {
-                const cur = getDisplay(tokens);
-                const next = cur && !/\s$/.test(cur) ? `${cur} ${char}` : `${cur}${char}`;
-                api.setText(next, next.length);
-              },
-              selectTriggerItem(item) {
-                if (!activeTrigger) return;
-                const d = getDisplay(tokens);
-                const before = d.slice(0, activeTrigger.startOffset);
-                const after = d.slice(activeTrigger.endOffset);
-                tokens = [
-                  ...(before ? [{ id: uid("txt"), kind: "text", text: before }] : []),
-                  { id: uid("tok"), kind: activeTrigger.trigger.tokenKind || "mention", trigger: activeTrigger.char, value: item.value, label: item.label },
-                  { id: uid("txt"), kind: "text", text: ` ${after}` },
-                ];
-                cursorOffset = getDisplay(tokens).length - after.length;
-                evalTrigger();
-                emit();
-              },
-              dismissTrigger: () => { activeTrigger = null; triggerItems = []; emit(); },
-              moveActiveItem: (delta) => {
-                if (!triggerItems.length) return;
-                activeItemIndex = (activeItemIndex + delta + triggerItems.length) % triggerItems.length;
-                emit();
-              },
-              setActiveItemIndex: (idx) => { activeItemIndex = idx; emit(); },
-              isAtAtomicBoundary: () => false,
-              isBeforeAtomicBoundary: () => false,
-              deleteBackward: () => false,
-              deleteForward: () => false,
-              removeToken: (id) => { tokens = tokens.filter((t) => t.id !== id); emit(); },
-              expandPaste: (id) => {
-                const att = attachments.find((a) => a.id === id);
-                if (att) {
-                  attachments = attachments.filter((a) => a.id !== id);
-                  api.setText(getDisplay(tokens) + att.content);
-                }
-              },
-              paste(raw) {
-                const lines = raw.split(/\r?\n/).length;
-                if (lines >= (options.collapsePasteLines ?? 12)) {
-                  const att = { id: uid("paste"), kind: "paste", label: `Pasted text · ${lines} lines`, lineCount: lines, charCount: raw.length, pasteKind: "Pasted text", content: raw };
-                  attachments = [...attachments, att];
-                  emit();
-                  return { collapsed: true, attachment: att };
-                }
-                api.setText(getDisplay(tokens) + raw);
-                return { collapsed: false };
-              },
-              addAttachments: (items) => { attachments = [...attachments, ...items]; emit(); },
-              removeAttachment: (id) => { attachments = attachments.filter((a) => a.id !== id); emit(); },
-              undo: () => false,
-              redo: () => false,
-              historyUp: () => false,
-              historyDown: () => false,
-              clear: (c) => { tokens = []; if (c?.clearAttachments) attachments = []; cursorOffset = 0; emit(); },
-              getSubmitPayload: () => ({
-                text: [getSerialized(tokens), ...attachments.map((a) => a.content || a.name)].filter(Boolean).join("\n\n"),
-                displayText: getDisplay(tokens),
-                tokens,
-                mentions: tokens.filter((t) => t.kind === "mention"),
-                commands: tokens.filter((t) => t.kind === "command"),
-                pastes: [],
-                attachments,
-              }),
-              submit() {
-                const payload = api.getSubmitPayload();
-                options.onSubmit?.(payload);
-                api.clear({ clearAttachments: true });
-                return payload;
-              },
-            };
-            return api;
-          },
-        };
-      }
-
-      let mod;
-      try {
-        mod = await import("./dist/index.js");
-      } catch {
-        try {
-          mod = await import("../dist/index.js");
-        } catch {
-          try {
-            mod = await import("https://esm.sh/promptbox@1.0.0");
-          } catch {
-            mod = createInlineFallback();
-            const el = document.getElementById("loadError");
-            el.style.display = "block";
-            el.textContent =
-              "Running inline fallback runtime because module imports were blocked (serve via HTTP for full promptbox bundle).";
-          }
-        }
-      }
-
-      const {
-        createPromptEngine,
-        extractFilesFromClipboard,
-        getCaretCoordinates,
-        getTokenSpans,
-        isPasteAttachment,
-        shouldSkipSyntheticFilenamePaste,
-        snapOffsetOutsideAtomicToken,
-      } = mod;
-
       const FILE_ITEMS = [
-        { id: "f1", label: "engine.ts", value: "src/core/engine.ts", description: "Prompt state engine" },
-        { id: "f2", label: "tokens.ts", value: "src/core/tokens.ts", description: "Linear token ops" },
-        { id: "f3", label: "paste.ts", value: "src/core/paste.ts", description: "Smart Paste-Collapse" },
-        { id: "f4", label: "caret.ts", value: "src/core/caret.ts", description: "Caret coordinates" },
-        { id: "f5", label: "PromptBox.tsx", value: "src/react/PromptBox.tsx", description: "React primitives" },
-        { id: "f6", label: "prompt-composer.json", value: "registry/prompt-composer.json", description: "shadcn v4 registry" },
+        {
+          id: "f1",
+          label: "engine.ts",
+          value: "src/core/engine.ts",
+          description: "Prompt state engine",
+          data: {
+            path: "src/core/engine.ts",
+            language: "TypeScript",
+            lines: 520,
+            snippet:
+              "export function createPromptEngine(options?: PromptBoxOptions): PromptEngine {\n  return new PromptEngine(options);\n}",
+          },
+        },
+        {
+          id: "f2",
+          label: "PromptBox.tsx",
+          value: "src/react/PromptBox.tsx",
+          description: "Compound React 19 UI",
+          data: {
+            path: "src/react/PromptBox.tsx",
+            language: "TSX",
+            lines: 960,
+            snippet:
+              "export const PromptBox = Object.assign(PromptBoxRoot, {\n  Input: PromptBoxInput,\n  HighlightOverlay: PromptBoxHighlightOverlay,\n  TokenPreview: PromptBoxTokenPreview,\n});",
+          },
+        },
+        {
+          id: "f3",
+          label: "tokens.ts",
+          value: "src/core/tokens.ts",
+          description: "Linear token ops",
+          data: {
+            path: "src/core/tokens.ts",
+            language: "TypeScript",
+            lines: 720,
+            snippet:
+              "export function snapOffsetOutsideAtomicToken(tokens, offset, bias = 'nearest') { ... }",
+          },
+        },
+        {
+          id: "f4",
+          label: "paste.ts",
+          value: "src/core/paste.ts",
+          description: "Smart Paste-Collapse",
+          data: {
+            path: "src/core/paste.ts",
+            language: "TypeScript",
+            lines: 290,
+            snippet:
+              "export function classifyPasteKind(text: string): PasteKind { ... }",
+          },
+        },
       ];
 
       const CMD_ITEMS = [
-        { id: "c1", label: "review", value: "review", description: "Review staged diff" },
-        { id: "c2", label: "refactor", value: "refactor", description: "Simplify & deduplicate" },
-        { id: "c3", label: "tests", value: "tests", description: "Generate Vitest tests" },
-        { id: "c4", label: "explain", value: "explain", description: "Explain architecture" },
-      ];
-
-      const OVERLAY_SYNC_PROPS = [
-        "fontFamily",
-        "fontSize",
-        "fontWeight",
-        "fontStyle",
-        "fontVariant",
-        "lineHeight",
-        "letterSpacing",
-        "wordSpacing",
-        "tabSize",
-        "textAlign",
-        "textIndent",
-        "textTransform",
-        "whiteSpace",
-        "wordBreak",
-        "overflowWrap",
-        "boxSizing",
-        "paddingTop",
-        "paddingRight",
-        "paddingBottom",
-        "paddingLeft",
-        "borderTopWidth",
-        "borderRightWidth",
-        "borderBottomWidth",
-        "borderLeftWidth",
-      ];
-
-      const composer = document.getElementById("composer");
-      const tray = document.getElementById("tray");
-      const highlightOverlay = document.getElementById("highlightOverlay");
-      const input = document.getElementById("input");
-      const popover = document.getElementById("popover");
-      const liveJson = document.getElementById("liveJson");
-      const liveJsonWrap = document.getElementById("liveJsonWrap");
-      const liveScrollCue = document.getElementById("liveScrollCue");
-      const submittedJson = document.getElementById("submittedJson");
-      const submittedJsonWrap = document.getElementById("submittedJsonWrap");
-      const submittedScrollCue = document.getElementById("submittedScrollCue");
-      const btnSubmit = document.getElementById("btnSubmit");
-      const btnToggleMode = document.getElementById("btnToggleMode");
-
-      let pasteMode = "tray";
-      const previewOpenIds = new Set();
-
-      function updateScrollCue(preEl, wrapEl, cueEl) {
-        const isScrollable = preEl.scrollHeight > preEl.clientHeight + 2;
-        const atBottom = preEl.scrollTop + preEl.clientHeight >= preEl.scrollHeight - 2;
-        cueEl.dataset.scrollable = isScrollable ? "true" : "false";
-        wrapEl.dataset.hasMore = isScrollable && !atBottom ? "true" : "false";
-      }
-
-      function bindCopyButton(btnId, preEl) {
-        const btn = document.getElementById(btnId);
-        btn.addEventListener("click", async () => {
-          const text = preEl.textContent ?? "";
-          let copied = false;
-          try {
-            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-              await navigator.clipboard.writeText(text);
-              copied = true;
-            }
-          } catch {
-            copied = false;
-          }
-          if (!copied) {
-            const tmp = document.createElement("textarea");
-            tmp.value = text;
-            tmp.style.position = "fixed";
-            tmp.style.opacity = "0";
-            document.body.appendChild(tmp);
-            tmp.select();
-            try {
-              copied = document.execCommand("copy");
-            } catch {
-              copied = false;
-            }
-            document.body.removeChild(tmp);
-          }
-          btn.textContent = copied ? "Copied!" : "Copy failed";
-          setTimeout(() => {
-            btn.textContent = "Copy JSON";
-          }, 1400);
-        });
-      }
-
-      bindCopyButton("copyLiveJson", liveJson);
-      bindCopyButton("copySubmittedJson", submittedJson);
-      liveJson.addEventListener("scroll", () => updateScrollCue(liveJson, liveJsonWrap, liveScrollCue), { passive: true });
-      submittedJson.addEventListener("scroll", () => updateScrollCue(submittedJson, submittedJsonWrap, submittedScrollCue), { passive: true });
-
-      const engine = createPromptEngine({
-        pasteMode,
-        collapsePasteLines: 12,
-        triggers: [
-          { char: "@", items: FILE_ITEMS },
-          { char: "/", tokenKind: "command", items: CMD_ITEMS },
-        ],
-        onSubmit(payload) {
-          submittedJson.textContent = JSON.stringify(payload, null, 2);
-          updateScrollCue(submittedJson, submittedJsonWrap, submittedScrollCue);
+        {
+          id: "c1",
+          label: "review",
+          value: "review",
+          description: "Review staged diff",
+          data: { command: "/review", scope: "git diff --staged", snippet: "Audit edge cases, race conditions & types." },
         },
-      });
+        {
+          id: "c2",
+          label: "refactor",
+          value: "refactor",
+          description: "Simplify & deduplicate",
+          data: { command: "/refactor", scope: "selected files", snippet: "Extract shared helpers without altering behavior." },
+        },
+        {
+          id: "c3",
+          label: "tests",
+          value: "tests",
+          description: "Generate Vitest tests",
+          data: { command: "/tests", runner: "vitest", snippet: "Generate unit & React Testing Library specs." },
+        },
+      ];
 
-      function syncHighlightOverlayMetrics() {
-        const cs = window.getComputedStyle(input);
-        for (const prop of OVERLAY_SYNC_PROPS) {
-          const val = cs[prop];
-          if (val) highlightOverlay.style[prop] = val;
+      const INITIAL_SAMPLE_TOKENS = [
+        { id: "seed_txt_1", kind: "text", text: "Run " },
+        {
+          id: "seed_cmd_1",
+          kind: "command",
+          trigger: "/",
+          value: "review",
+          label: "review",
+          data: CMD_ITEMS[0].data,
+        },
+        { id: "seed_txt_2", kind: "text", text: " on " },
+        {
+          id: "seed_men_1",
+          kind: "mention",
+          trigger: "@",
+          value: "src/core/engine.ts",
+          label: "engine.ts",
+          data: FILE_ITEMS[0].data,
+        },
+        { id: "seed_txt_3", kind: "text", text: " and " },
+        {
+          id: "seed_men_2",
+          kind: "mention",
+          trigger: "@",
+          value: "src/react/PromptBox.tsx",
+          label: "PromptBox.tsx",
+          data: FILE_ITEMS[1].data,
+        },
+        { id: "seed_txt_4", kind: "text", text: " " },
+      ];
+
+      async function importFirst(paths) {
+        let lastErr;
+        for (const p of paths) {
+          try {
+            return await import(p);
+          } catch (err) {
+            lastErr = err;
+          }
         }
-        highlightOverlay.style.borderStyle = "solid";
-        highlightOverlay.style.borderColor = "transparent";
-        const borderX =
-          cs.boxSizing === "border-box"
-            ? (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
-            : 0;
-        const borderY =
-          cs.boxSizing === "border-box"
-            ? (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
-            : 0;
-        if (input.clientWidth > 0) {
-          highlightOverlay.style.width = `${input.clientWidth + borderX}px`;
-        }
-        if (input.clientHeight > 0) {
-          highlightOverlay.style.height = `${input.clientHeight + borderY}px`;
-        }
-        highlightOverlay.scrollTop = input.scrollTop;
-        highlightOverlay.scrollLeft = input.scrollLeft;
+        throw lastErr;
       }
 
-      function autoResize() {
-        input.style.height = "auto";
-        const minH = 56;
-        const maxH = 200;
-        const next = Math.min(Math.max(input.scrollHeight || minH, minH), maxH);
-        input.style.height = `${next}px`;
-        input.style.overflowY = input.scrollHeight > maxH ? "auto" : "hidden";
+      async function tryMountReactDemo() {
+        const [React, ReactDOMClient, reactPkg] = await Promise.all([
+          import("react"),
+          import("react-dom/client"),
+          importFirst([
+            "./dist/react.js",
+            "../dist/react.js",
+            "https://esm.sh/promptbox@1.1.0/react?external=react,react-dom",
+          ]),
+        ]);
+
+        const { createElement: h, useState, useRef, useEffect } = React;
+        const { PromptBox } = reactPkg;
+
+        function JsonCard({ title, data }) {
+          const preRef = useRef(null);
+          const [copied, setCopied] = useState(false);
+          const [hasMore, setHasMore] = useState(false);
+          const jsonStr = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+
+          useEffect(() => {
+            const el = preRef.current;
+            if (!el) return;
+            setHasMore(el.scrollHeight > el.clientHeight + 2 && el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+          }, [jsonStr]);
+
+          const handleCopy = async () => {
+            try {
+              await navigator.clipboard.writeText(jsonStr);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            } catch {
+              setCopied(false);
+            }
+          };
+
+          return h(
+            "div",
+            { className: "card" },
+            h(
+              "div",
+              { className: "card-header" },
+              h("h2", null, title),
+              h(
+                "div",
+                { className: "card-actions" },
+                h(
+                  "span",
+                  { className: "scroll-cue", "data-scrollable": hasMore ? "true" : "false" },
+                  "Scroll ↕",
+                ),
+                h(
+                  "button",
+                  { type: "button", className: "btn btn-sm", onClick: handleCopy },
+                  copied ? "Copied!" : "Copy JSON",
+                ),
+              ),
+            ),
+            h(
+              "div",
+              { className: "json-wrap", "data-has-more": hasMore ? "true" : "false" },
+              h(
+                "pre",
+                {
+                  ref: preRef,
+                  className: "json-view",
+                  onScroll: (e) => {
+                    const el = e.currentTarget;
+                    setHasMore(
+                      el.scrollHeight > el.clientHeight + 2 &&
+                        el.scrollTop + el.clientHeight < el.scrollHeight - 2,
+                    );
+                  },
+                },
+                jsonStr,
+              ),
+              h("div", { className: "json-fade", "aria-hidden": "true" }),
+            ),
+          );
+        }
+
+        function PlaygroundApp() {
+          const [pasteMode, setPasteMode] = useState("tray");
+          const [hoveredToken, setHoveredToken] = useState(null);
+          const [submittedPayload, setSubmittedPayload] = useState(null);
+
+          const triggers = [
+            { char: "@", items: FILE_ITEMS },
+            { char: "/", tokenKind: "command", items: CMD_ITEMS },
+          ];
+
+          const pasteJsonSample = (ctx) => {
+            const sample = JSON.stringify(
+              {
+                service: "promptbox-api",
+                version: "1.1.0",
+                records: Array.from({ length: 18 }, (_, i) => ({
+                  id: i + 1,
+                  token: `@file_${i}.ts`,
+                  latencyMs: 12 + i * 3,
+                  ok: i !== 7,
+                })),
+              },
+              null,
+              2,
+            );
+            ctx.engine.paste(sample);
+            ctx.inputRef.current?.focus();
+          };
+
+          const pasteErrorLog = (ctx) => {
+            const logs = Array.from(
+              { length: 15 },
+              (_, i) =>
+                `2026-12-05T21:00:${String(i).padStart(2, "0")}Z [ERROR] Worker-${i} failed healthcheck (ECONNREFUSED)`,
+            ).join("\n");
+            ctx.engine.paste(logs);
+            ctx.inputRef.current?.focus();
+          };
+
+          const loadSamplePrompt = (ctx) => {
+            ctx.clear({ clearAttachments: true });
+            ctx.engine.insertText("Run ");
+            ctx.engine.insertToken({
+              kind: "command",
+              trigger: "/",
+              value: "review",
+              label: "review",
+              data: CMD_ITEMS[0].data,
+            });
+            ctx.engine.insertText("on ");
+            ctx.engine.insertToken({
+              kind: "mention",
+              trigger: "@",
+              value: "src/core/engine.ts",
+              label: "engine.ts",
+              data: FILE_ITEMS[0].data,
+            });
+            ctx.engine.insertText("and ");
+            ctx.engine.insertToken({
+              kind: "mention",
+              trigger: "@",
+              value: "src/react/PromptBox.tsx",
+              label: "PromptBox.tsx",
+              data: FILE_ITEMS[1].data,
+            });
+            ctx.inputRef.current?.focus();
+          };
+
+          return h(
+            PromptBox,
+            {
+              className: "shell",
+              initialTokens: INITIAL_SAMPLE_TOKENS,
+              triggers,
+              pasteMode,
+              collapsePasteLines: 12,
+              onTokenHover: (tok) => setHoveredToken(tok),
+              onSubmit: (payload) => {
+                setSubmittedPayload(payload);
+              },
+            },
+            (ctx) =>
+              h(
+                React.Fragment,
+                null,
+                h(
+                  "header",
+                  null,
+                  h(
+                    "div",
+                    null,
+                    h(
+                      "div",
+                      { className: "brand" },
+                      h("h1", null, "promptbox Playground"),
+                      h("span", { className: "badge" }, "v1.1.0 · Zero-Dep"),
+                      h(
+                        "span",
+                        { className: "status-badge", "data-mode": "react" },
+                        "Live React 19 + promptbox/react",
+                      ),
+                    ),
+                    h(
+                      "p",
+                      { className: "subtitle" },
+                      "Click ",
+                      h("code", null, "@engine.ts"),
+                      " or ",
+                      h("code", null, "@PromptBox.tsx"),
+                      " inline to inspect its preview card & snippet, or type ",
+                      h("code", null, "@"),
+                      " / ",
+                      h("code", null, "/"),
+                      " and paste 12+ lines.",
+                    ),
+                  ),
+                  h(
+                    "div",
+                    { className: "toolbar" },
+                    h(
+                      "button",
+                      { type: "button", className: "btn", onClick: () => loadSamplePrompt(ctx) },
+                      "Sample Prompt",
+                    ),
+                    h(
+                      "button",
+                      { type: "button", className: "btn", onClick: () => pasteJsonSample(ctx) },
+                      "Paste 80-Line JSON",
+                    ),
+                    h(
+                      "button",
+                      { type: "button", className: "btn", onClick: () => pasteErrorLog(ctx) },
+                      "Paste Error Log",
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn",
+                        onClick: () => setPasteMode((m) => (m === "tray" ? "inline" : "tray")),
+                      },
+                      `Paste Mode: ${pasteMode}`,
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn",
+                        onClick: () => {
+                          ctx.clear({ clearAttachments: true });
+                          ctx.inputRef.current?.focus();
+                        },
+                      },
+                      "Clear",
+                    ),
+                  ),
+                ),
+                h(
+                  "div",
+                  { className: "tip-bar" },
+                  h(
+                    "span",
+                    null,
+                    hoveredToken
+                      ? `Hovering ${hoveredToken.kind}: ${hoveredToken.label} (click to inspect)`
+                      : "Tip: Click any highlighted @mention or /command chip inside the editor to open <PromptBox.TokenPreview />.",
+                  ),
+                  ctx.activePreviewToken
+                    ? h("span", null, `Inspecting: ${ctx.activePreviewToken.token.label}`)
+                    : null,
+                ),
+                h(
+                  "div",
+                  { className: "composer", "data-dragging": ctx.isDragging ? "true" : "false" },
+                  h(PromptBox.Attachments, { className: "tray" }),
+                  h(
+                    "div",
+                    { className: "editor-wrap" },
+                    h(PromptBox.HighlightOverlay, { className: "editor-shared highlight-overlay" }),
+                    h(PromptBox.Input, {
+                      className: "editor-shared prompt-input",
+                      minRows: 2,
+                      maxRows: 8,
+                      placeholder:
+                        "Ask anything... Type @ for files, / for commands, or drop/paste files & JSON",
+                    }),
+                    h(
+                      PromptBox.Popover,
+                      { className: "popover", followCaret: true },
+                      ({ items, activeIndex, loading, selectItem, getOptionProps }) =>
+                        loading
+                          ? h("div", { style: { padding: "8px 10px", fontSize: "12px", color: "var(--muted)" } }, "Searching...")
+                          : items.length === 0
+                            ? h("div", { style: { padding: "8px 10px", fontSize: "12px", color: "var(--muted)" } }, "No matches")
+                            : items.map((item, idx) =>
+                                h(
+                                  "button",
+                                  {
+                                    key: item.id,
+                                    ...getOptionProps(item, idx),
+                                    className: "option",
+                                    onClick: () => selectItem(item),
+                                  },
+                                  h("span", null, item.label),
+                                  h("span", { className: "desc" }, item.description || ""),
+                                ),
+                              ),
+                    ),
+                  ),
+                  h(PromptBox.TokenPreview, {
+                    portal: true,
+                    className: "token-preview-card",
+                  }),
+                  h(
+                    "div",
+                    { className: "footer-bar" },
+                    h(
+                      "div",
+                      { className: "toolbar" },
+                      h(PromptBox.Trigger, { char: "@", className: "btn" }, "@ Files"),
+                      h(PromptBox.Trigger, { char: "/", className: "btn" }, "/ Commands"),
+                      h(
+                        "span",
+                        { className: "hints" },
+                        "Enter submit · Shift+Enter newline · ↑/↓ history · Cmd/Ctrl+Z undo",
+                      ),
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn btn-primary",
+                        disabled: ctx.state.isEmpty || ctx.state.isSubmitting,
+                        onClick: () => ctx.submit(),
+                      },
+                      "Send",
+                    ),
+                  ),
+                ),
+                h(
+                  "div",
+                  { className: "grid" },
+                  h(JsonCard, {
+                    title: "Live Payload (getSubmitPayload())",
+                    data: ctx.engine.getSubmitPayload(),
+                  }),
+                  h(JsonCard, {
+                    title: "Last Submitted Payload",
+                    data: submittedPayload ?? "Submit a prompt with Enter or Send...",
+                  }),
+                ),
+              ),
+          );
+        }
+
+        const rootEl = document.getElementById("reactRoot");
+        ReactDOMClient.createRoot(rootEl).render(h(PlaygroundApp));
       }
 
-      function render() {
-        const state = engine.getSnapshot();
-        if (input.value !== state.displayText) {
-          input.value = state.displayText;
-        }
-        autoResize();
+      async function mountPureEngineFallback(reason) {
+        const fallbackShell = document.getElementById("fallbackShell");
+        const banner = document.getElementById("fallbackBanner");
+        fallbackShell.hidden = false;
+        banner.style.display = "block";
+        banner.textContent = `Running Pure Engine Fallback (${reason}). Serve over HTTP with internet access for Live React 19 + promptbox/react.`;
 
-        if (document.activeElement === input) {
-          if (
-            input.selectionStart !== state.cursorOffset ||
-            input.selectionEnd !== state.cursorOffset
-          ) {
-            input.setSelectionRange(state.cursorOffset, state.cursorOffset);
+        let mod;
+        try {
+          mod = await importFirst(["./dist/index.js", "../dist/index.js"]);
+        } catch {
+          return;
+        }
+
+        const { createPromptEngine, getCaretCoordinates, getTokenSpans } = mod;
+        const input = document.getElementById("fbInput");
+        const overlay = document.getElementById("fbOverlay");
+        const tray = document.getElementById("fbTray");
+        const popover = document.getElementById("fbPopover");
+        const liveJson = document.getElementById("fbLiveJson");
+        const submittedJson = document.getElementById("fbSubmittedJson");
+        const btnSubmit = document.getElementById("fbSubmit");
+
+        let pasteMode = "tray";
+        const engine = createPromptEngine({
+          initialTokens: INITIAL_SAMPLE_TOKENS,
+          pasteMode,
+          collapsePasteLines: 12,
+          triggers: [
+            { char: "@", items: FILE_ITEMS },
+            { char: "/", tokenKind: "command", items: CMD_ITEMS },
+          ],
+          onSubmit(payload) {
+            submittedJson.textContent = JSON.stringify(payload, null, 2);
+          },
+        });
+
+        function render() {
+          const state = engine.getSnapshot();
+          if (input.value !== state.displayText) input.value = state.displayText;
+          overlay.replaceChildren();
+          for (const span of getTokenSpans(state.tokens)) {
+            const el = document.createElement("span");
+            el.dataset.tokenKind = span.token.kind;
+            el.textContent = span.display;
+            overlay.append(el);
           }
-        }
-
-        // Render HighlightOverlay using transparent text spans + translucent pill marks (zero ghosting)
-        highlightOverlay.replaceChildren();
-        for (const span of getTokenSpans(state.tokens)) {
-          if (span.token.kind === "text") {
-            const textSpan = document.createElement("span");
-            textSpan.dataset.tokenKind = "text";
-            textSpan.textContent = span.display;
-            highlightOverlay.append(textSpan);
-          } else {
-            const mark = document.createElement("mark");
-            mark.dataset.tokenKind = span.token.kind;
-            mark.textContent = span.display;
-            highlightOverlay.append(mark);
-          }
-        }
-        if (state.displayText.endsWith("\n")) {
-          const tail = document.createElement("span");
-          tail.textContent = "\u200b";
-          highlightOverlay.append(tail);
-        }
-        syncHighlightOverlayMetrics();
-
-        // Render tray chips & file attachments
-        tray.replaceChildren();
-        for (const tok of state.tokens) {
-          if (tok.kind === "text") continue;
-          const chip = document.createElement("span");
-          chip.className = "chip";
-          chip.dataset.tokenKind = tok.kind;
-          chip.textContent = tok.kind === "paste" ? `[${tok.label}]` : `${tok.trigger}${tok.label}`;
-          if (tok.kind === "paste") {
-            const exp = document.createElement("button");
-            exp.type = "button";
-            exp.textContent = "Expand";
-            exp.onclick = () => engine.expandPaste(tok.id);
-            chip.append(exp);
-          }
-          const rm = document.createElement("button");
-          rm.type = "button";
-          rm.textContent = "×";
-          rm.onclick = () => engine.removeToken(tok.id);
-          chip.append(rm);
-          tray.append(chip);
-        }
-
-        for (const att of state.attachments) {
-          const chip = document.createElement("span");
-          chip.className = "chip";
-          if (isPasteAttachment(att)) {
+          tray.replaceChildren();
+          for (const att of state.attachments) {
+            const chip = document.createElement("span");
             chip.dataset.tokenKind = "paste";
-            const lbl = document.createElement("span");
-            lbl.textContent = att.label;
-            const prevBtn = document.createElement("button");
-            prevBtn.type = "button";
-            prevBtn.textContent = previewOpenIds.has(att.id) ? "Hide" : "Preview";
-            prevBtn.onclick = () => {
-              if (previewOpenIds.has(att.id)) previewOpenIds.delete(att.id);
-              else previewOpenIds.add(att.id);
-              render();
-            };
-            const expBtn = document.createElement("button");
-            expBtn.type = "button";
-            expBtn.textContent = "Expand";
-            expBtn.onclick = () => engine.expandPaste(att.id);
-            const rmBtn = document.createElement("button");
-            rmBtn.type = "button";
-            rmBtn.textContent = "×";
-            rmBtn.onclick = () => engine.removeAttachment(att.id);
-            chip.append(lbl, prevBtn, expBtn, rmBtn);
-            if (previewOpenIds.has(att.id)) {
-              const pre = document.createElement("pre");
-              pre.textContent = att.content;
-              chip.append(pre);
-            }
-          } else {
-            chip.dataset.tokenKind = "attachment";
-            if (att.previewUrl) {
-              const img = document.createElement("img");
-              img.src = att.previewUrl;
-              img.alt = att.name;
-              chip.append(img);
-            }
-            const lbl = document.createElement("span");
-            lbl.textContent = att.name;
-            const rmBtn = document.createElement("button");
-            rmBtn.type = "button";
-            rmBtn.textContent = "×";
-            rmBtn.onclick = () => engine.removeAttachment(att.id);
-            chip.append(lbl, rmBtn);
+            chip.textContent = att.label || att.name;
+            tray.append(chip);
           }
-          tray.append(chip);
-        }
-
-        // Render Caret-Following Popover
-        if (state.activeTrigger) {
-          popover.hidden = false;
-          const coords = getCaretCoordinates(input, state.activeTrigger.startOffset);
-          popover.style.top = `${coords.top + coords.height + 8}px`;
-          popover.style.left = `${Math.min(coords.left, Math.max(0, input.clientWidth - 300))}px`;
-          popover.replaceChildren();
-          if (state.triggerItems.length === 0) {
-            const empty = document.createElement("div");
-            empty.style.padding = "8px 10px";
-            empty.style.fontSize = "12px";
-            empty.style.color = "var(--muted)";
-            empty.textContent = "No matches";
-            popover.append(empty);
-          } else {
+          if (state.activeTrigger) {
+            popover.hidden = false;
+            const coords = getCaretCoordinates(input, state.activeTrigger.startOffset);
+            popover.style.top = `${coords.top + coords.height + 6}px`;
+            popover.style.left = `${coords.left}px`;
+            popover.replaceChildren();
             state.triggerItems.forEach((item, idx) => {
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = "option";
               btn.dataset.active = idx === state.activeItemIndex ? "true" : "false";
-              btn.onmousemove = () => engine.setActiveItemIndex(idx);
-              btn.onmousedown = (e) => e.preventDefault();
-              btn.onclick = () => {
-                engine.selectTriggerItem(item);
-                input.focus();
-              };
-              const left = document.createElement("span");
-              left.textContent = item.label;
-              const right = document.createElement("span");
-              right.className = "desc";
-              right.textContent = item.description ?? "";
-              btn.append(left, right);
+              btn.textContent = item.label;
+              btn.onclick = () => engine.selectTriggerItem(item);
               popover.append(btn);
             });
+          } else {
+            popover.hidden = true;
           }
-        } else {
-          popover.hidden = true;
+          btnSubmit.disabled = state.isEmpty;
+          liveJson.textContent = JSON.stringify(engine.getSubmitPayload(), null, 2);
         }
 
-        btnSubmit.disabled = state.isEmpty;
-        liveJson.textContent = JSON.stringify(engine.getSubmitPayload(), null, 2);
-        updateScrollCue(liveJson, liveJsonWrap, liveScrollCue);
+        engine.subscribe(render);
+        render();
+        input.addEventListener("input", () => engine.setText(input.value, input.selectionStart ?? input.value.length));
+        btnSubmit.onclick = () => engine.submit();
+        document.getElementById("fbAt").onclick = () => engine.openTrigger("@");
+        document.getElementById("fbSlash").onclick = () => engine.openTrigger("/");
+        document.getElementById("fbClear").onclick = () => engine.clear({ clearAttachments: true });
+        document.getElementById("fbToggleMode").onclick = () => {
+          pasteMode = pasteMode === "tray" ? "inline" : "tray";
+          engine.updateOptions({ pasteMode });
+          document.getElementById("fbToggleMode").textContent = `Paste Mode: ${pasteMode}`;
+        };
+        document.getElementById("fbSample").onclick = () => {
+          engine.clear({ clearAttachments: true });
+          engine.insertText("Run ");
+          engine.insertToken({ kind: "command", trigger: "/", value: "review", label: "review" });
+          engine.insertText("on ");
+          engine.insertToken({ kind: "mention", trigger: "@", value: "src/core/engine.ts", label: "engine.ts" });
+        };
+        document.getElementById("fbPasteJson").onclick = () => {
+          engine.paste(JSON.stringify({ ok: true, items: Array.from({ length: 16 }, (_, i) => i) }, null, 2));
+        };
       }
 
-      engine.subscribe(render);
-      render();
-
-      if (typeof ResizeObserver !== "undefined") {
-        const ro = new ResizeObserver(() => syncHighlightOverlayMetrics());
-        ro.observe(input);
+      try {
+        await tryMountReactDemo();
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "offline or CDN blocked";
+        await mountPureEngineFallback(reason);
       }
-
-      let composing = false;
-      input.addEventListener("compositionstart", () => {
-        composing = true;
-      });
-      input.addEventListener("compositionend", () => {
-        composing = false;
-        engine.setText(input.value, input.selectionStart ?? input.value.length);
-      });
-      input.addEventListener("input", () => {
-        if (!composing) {
-          engine.setText(input.value, input.selectionStart ?? input.value.length);
-        }
-      });
-      input.addEventListener("scroll", () => {
-        highlightOverlay.scrollTop = input.scrollTop;
-        highlightOverlay.scrollLeft = input.scrollLeft;
-      }, { passive: true });
-      input.addEventListener("click", () => {
-        const s = input.selectionStart ?? 0;
-        const e = input.selectionEnd ?? s;
-        if (s === e) {
-          const snapped = snapOffsetOutsideAtomicToken(engine.getSnapshot().tokens, s);
-          if (snapped !== s) input.setSelectionRange(snapped, snapped);
-          engine.setCursorOffset(snapped);
-        }
-      });
-      input.addEventListener("keydown", (e) => {
-        if (composing || e.isComposing || e.keyCode === 229) return;
-        const state = engine.getSnapshot();
-        const modKey = e.metaKey || e.ctrlKey;
-        const selStart = input.selectionStart ?? 0;
-        const selEnd = input.selectionEnd ?? selStart;
-
-        if (!modKey && !e.shiftKey && !e.altKey && selStart === selEnd) {
-          if (e.key === "ArrowLeft" && selStart > 0) {
-            const span = getTokenSpans(state.tokens).find(
-              (sp) => sp.token.kind !== "text" && selStart > sp.start && selStart <= sp.end,
-            );
-            if (span) {
-              e.preventDefault();
-              input.setSelectionRange(span.start, span.start);
-              engine.setCursorOffset(span.start);
-              return;
-            }
-          }
-          if (e.key === "ArrowRight" && selStart < state.displayText.length) {
-            const span = getTokenSpans(state.tokens).find(
-              (sp) => sp.token.kind !== "text" && selStart >= sp.start && selStart < sp.end,
-            );
-            if (span) {
-              e.preventDefault();
-              input.setSelectionRange(span.end, span.end);
-              engine.setCursorOffset(span.end);
-              return;
-            }
-          }
-        }
-
-        if (modKey && e.key.toLowerCase() === "z") {
-          e.preventDefault();
-          e.shiftKey ? engine.redo() : engine.undo();
-          return;
-        }
-        if (state.activeTrigger) {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            engine.moveActiveItem(1);
-            return;
-          }
-          if (e.key === "ArrowUp") {
-            e.preventDefault();
-            engine.moveActiveItem(-1);
-            return;
-          }
-          if ((e.key === "Enter" || e.key === "Tab") && state.triggerItems[state.activeItemIndex]) {
-            e.preventDefault();
-            engine.selectTriggerItem(state.triggerItems[state.activeItemIndex]);
-            return;
-          }
-          if (e.key === "Escape") {
-            e.preventDefault();
-            engine.dismissTrigger();
-            return;
-          }
-        }
-        if (e.key === "Enter" && !e.shiftKey && !modKey) {
-          e.preventDefault();
-          engine.submit();
-          return;
-        }
-        if (!state.activeTrigger && !modKey && !e.shiftKey && selStart === selEnd) {
-          if (e.key === "ArrowUp" && !state.displayText.slice(0, selStart).includes("\n") && engine.historyUp()) {
-            e.preventDefault();
-            return;
-          }
-          if (e.key === "ArrowDown" && !state.displayText.slice(selEnd).includes("\n") && engine.historyDown()) {
-            e.preventDefault();
-            return;
-          }
-        }
-        if (e.key === "Backspace" && !modKey && selStart === selEnd) {
-          engine.setCursorOffset(selStart);
-          if (engine.isAtAtomicBoundary()) {
-            e.preventDefault();
-            engine.deleteBackward();
-          }
-        } else if (e.key === "Delete" && !modKey && selStart === selEnd) {
-          engine.setCursorOffset(selStart);
-          if (engine.isBeforeAtomicBoundary()) {
-            e.preventDefault();
-            engine.deleteForward();
-          }
-        }
-      });
-
-      input.addEventListener("paste", (e) => {
-        const files = extractFilesFromClipboard(e.clipboardData);
-        if (files.length > 0) engine.addAttachments(files);
-        const text = e.clipboardData?.getData("text/plain") ?? "";
-        if (text.length > 0 && !shouldSkipSyntheticFilenamePaste(text, files)) {
-          e.preventDefault();
-          engine.paste(text, {
-            start: input.selectionStart ?? 0,
-            end: input.selectionEnd ?? 0,
-          });
-        } else if (files.length > 0) {
-          e.preventDefault();
-        }
-      });
-
-      composer.addEventListener("dragover", (e) => {
-        if (e.dataTransfer?.types?.includes("Files")) {
-          e.preventDefault();
-          composer.dataset.dragging = "true";
-        }
-      });
-      composer.addEventListener("dragleave", (e) => {
-        if (!composer.contains(e.relatedTarget)) {
-          composer.dataset.dragging = "false";
-        }
-      });
-      composer.addEventListener("drop", (e) => {
-        composer.dataset.dragging = "false";
-        const files = extractFilesFromClipboard(e.dataTransfer);
-        if (files.length > 0) {
-          e.preventDefault();
-          engine.addAttachments(files);
-        }
-      });
-
-      document.getElementById("btnAt").onclick = () => {
-        engine.openTrigger("@");
-        input.focus();
-      };
-      document.getElementById("btnSlash").onclick = () => {
-        engine.openTrigger("/");
-        input.focus();
-      };
-      btnSubmit.onclick = () => engine.submit();
-      document.getElementById("btnClear").onclick = () => {
-        engine.clear({ clearAttachments: true });
-        input.focus();
-      };
-      document.getElementById("btnSample").onclick = () => {
-        engine.clear({ clearAttachments: true });
-        engine.insertText("Run ");
-        engine.insertToken({ kind: "command", trigger: "/", value: "review", label: "review" });
-        engine.insertText("on ");
-        engine.insertToken({ kind: "mention", trigger: "@", value: "src/core/engine.ts", label: "engine.ts" });
-        engine.insertText("for edge cases");
-        input.focus();
-      };
-      btnToggleMode.onclick = () => {
-        pasteMode = pasteMode === "tray" ? "inline" : "tray";
-        engine.updateOptions({ pasteMode });
-        btnToggleMode.textContent = `Paste Mode: ${pasteMode}`;
-      };
-      document.getElementById("btnPasteJson").onclick = () => {
-        const sample = JSON.stringify(
-          {
-            service: "promptbox-api",
-            version: "1.0.0",
-            records: Array.from({ length: 18 }, (_, i) => ({
-              id: i + 1,
-              token: `@file_${i}.ts`,
-              latencyMs: 12 + i * 3,
-              ok: i !== 7,
-            })),
-          },
-          null,
-          2,
-        );
-        engine.paste(sample);
-        input.focus();
-      };
-      document.getElementById("btnPasteLog").onclick = () => {
-        const logs = Array.from(
-          { length: 15 },
-          (_, i) =>
-            `2026-12-05T03:00:${String(i).padStart(2, "0")}Z [ERROR] Worker-${i} failed healthcheck (ECONNREFUSED)`,
-        ).join("\n");
-        engine.paste(logs);
-        input.focus();
-      };
     </script>
   </body>
 </html>

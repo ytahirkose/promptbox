@@ -1,6 +1,6 @@
-# promptbox v1.0.0 — Complete Reference
+# promptbox v1.1.0 — Complete Reference
 
-> Zero-dependency headless AI prompt composer (`dist/index.js`: `34,732 B` raw / `10,203 B` min+gzip core; `dist/react.js`: `49,875 B` raw / `14,815 B` min+gzip with React 18/19 bindings).
+> Zero-dependency headless AI prompt composer (`~10 KB` min+gzip core; `~16 KB` min+gzip with React 18/19 bindings).
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -25,10 +25,12 @@ Package exports:
 
 ### Tokens (`PromptToken`)
 - `TextToken`: `{ id: string; kind: "text"; text: string }`
-- `MentionToken`: `{ id: string; kind: "mention"; trigger: string; value: string; label: string; meta?: Record<string, unknown> }`
-- `CommandToken`: `{ id: string; kind: "command"; trigger: string; value: string; label: string; meta?: Record<string, unknown> }`
-- `PasteToken`: `{ id: string; kind: "paste"; pasteKind: "JSON" | "Code" | "Log" | "Pasted text"; text: string; lines: number; chars: number; label: string }`
+- `MentionToken`: `{ id: string; kind: "mention"; trigger: string; value: string; label: string; meta?: Record<string, unknown>; data?: Record<string, unknown> }`
+- `CommandToken`: `{ id: string; kind: "command"; trigger: string; value: string; label: string; meta?: Record<string, unknown>; data?: Record<string, unknown> }`
+- `PasteToken`: `{ id: string; kind: "paste"; pasteKind: "JSON" | "Code" | "Log" | "Pasted text"; text: string; lines: number; chars: number; label: string; data?: Record<string, unknown> }`
 - `AtomicToken = MentionToken | CommandToken | PasteToken`
+- `TokenPreviewRect`: `{ top: number; left: number; bottom: number; right: number; width: number; height: number }`
+- `ActivePreviewToken`: `{ token: AtomicToken; rect: TokenPreviewRect }`
 - `TokenCursor`: `{ tokenIndex: number; offset: number }`
 
 ### Attachments (`PromptAttachment`)
@@ -142,7 +144,8 @@ Methods:
 ## React 18/19 API (`promptbox/react`)
 
 ### `usePromptBox(options?: UsePromptBoxOptions)`
-Returns: `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger }`.
+Accepts all `PromptBoxOptions` plus `engine?: PromptEngine`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`.
+Returns: `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 Key guarantees:
 - Lazy `useState` engine ownership + non-listener-clearing `destroy()` + `resume()` ensures full `<StrictMode>` compatibility.
@@ -154,7 +157,8 @@ Key guarantees:
 ### Compound Components
 - `<PromptBox>`: Context provider + drag/drop root (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`). Accepts render-prop `children={(ctx) => ...}`.
 - `<PromptBox.Input>`: Auto-resizing `<textarea>` (`autoResize = true`, `minRows`, `maxRows`).
-- `<PromptBox.HighlightOverlay>`: Mirror backdrop synced to textarea typography, size, and scroll (`tokenClassName`, `unstyled`), rendering `<mark data-token-kind="mention|command|paste">`.
+- `<PromptBox.HighlightOverlay>`: Mirror overlay synced to textarea typography, size, and scroll (`tokenClassName`, `unstyled`, `onTokenClick`, `onTokenHover`), rendering hit-testable token `<span>` chips (`pointerEvents: "auto"`, `cursor: "pointer"`, `data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) while wrapper and plain text keep `pointerEvents: "none"`.
+- `<PromptBox.TokenPreview>` (`PromptBoxTokenPreview`): Floating/portal preview card shown when `activePreviewToken` is set (`portal`, `unstyled`, `renderToken?: (token, { remove, close }) => ReactNode`). Default card displays trigger badge, label, canonical value, `token.data`/`meta` metadata & snippet, Remove Token, and Close (`×`) with `Escape` and outside-click dismissal.
 - `<PromptBox.Trigger char="@" />`: Inserts trigger char at safe boundary (`data-active`, `data-promptbox-trigger`).
 - `<PromptBox.Popover>`: Combobox listbox (`portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`). Supports outside-click dismiss, `onMouseMove` hover sync, `scrollIntoView({ block: "nearest" })`, CSS vars `--promptbox-caret-top` / `--promptbox-caret-left` / `--promptbox-caret-height`, and render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.
 - `<PromptBox.Attachments>`: Renders inline atomic chips (`showTokens = true`), tray `PasteAttachment` items (Preview toggle, Expand, Remove), and file/image `<img>` thumbnails (`data-attachment-preview="true"`).

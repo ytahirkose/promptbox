@@ -1,12 +1,12 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.0.0`), a zero-dependency headless AI prompt composer (`~10 KB` min+gzip core, `~14.5 KB` min+gzip with React 18/19 bindings).
+This repository implements **`promptbox`** (`v1.1.0`), a zero-dependency headless AI prompt composer (`~10 KB` min+gzip core, `~16 KB` min+gzip with React 18/19 bindings).
 
 ## When to Use `promptbox`
 
 Use `promptbox` whenever building an AI chat input, LLM command bar, copilot composer, or prompt editor in React or vanilla TypeScript that needs:
 - `@mentions`, `/commands`, or `#tags` autocomplete popovers (with optional `portal` + caret-following positioning)
-- Inline pill highlight overlay (`<PromptBox.HighlightOverlay />`) behind a native `<textarea>`
+- Hit-testable inline pill highlight overlay (`<PromptBox.HighlightOverlay />`) + floating inspection cards (`<PromptBox.TokenPreview />`) behind/over a native `<textarea>`
 - Large paste collapsing (`JSON`, `Code`, `Log`, `Pasted text`) in `"tray"` (default `PasteAttachment`) or `"inline"` (`PasteToken`) mode
 - Atomic chip navigation (`ArrowLeft`/`ArrowRight`), deletion (`Backspace`/`Delete`), and chip-preserving `Cmd/Ctrl+Z` undo/redo
 - IME/CJK composition safety (`Enter` must not submit while composing)
@@ -41,17 +41,18 @@ import { PromptBox } from "promptbox/react";
     <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask AI..." />
   </div>
   <PromptBox.Popover portal />
+  <PromptBox.TokenPreview portal />
 </PromptBox>
 ```
 
 ## Architecture Map
 
-- `src/types.ts` — Strict TypeScript interfaces (`PromptToken`, `PasteAttachment`, `FileAttachment`, `CaretCoordinates`, `PromptSubmitPayload`, `PromptBoxOptions`, `PromptEngineState`, `TriggerConfig`, `TriggerItem`).
+- `src/types.ts` — Strict TypeScript interfaces (`PromptToken`, `ActivePreviewToken`, `TokenPreviewRect`, `PasteAttachment`, `FileAttachment`, `CaretCoordinates`, `PromptSubmitPayload`, `PromptBoxOptions`, `PromptEngineState`, `TriggerConfig`, `TriggerItem`).
 - `src/core/tokens.ts` — Pure immutable token stream ops (`insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `snapOffsetOutsideAtomicToken`, `removeToken`, `expandPasteToken`, `serializeTokens`, `reconcileTextChange`, `cloneTokens`).
 - `src/core/paste.ts` — `analyzePaste` (`JSON` / `Code` / `Log` / `Pasted text`), `extractFilesFromClipboard`, `shouldSkipSyntheticFilenamePaste`, `validateAttachments`, `matchesAccept`, `revokeAttachmentPreviewUrl`.
 - `src/core/triggers.ts` — `detectActiveTrigger` (boundary-safe) and `fuzzyFilterItems`.
 - `src/core/caret.ts` — SSR-safe mirror-div `getCaretCoordinates(textarea, offset)`.
 - `src/core/history.ts` — `UndoStack` and `PromptHistory` (stores deep-cloned `PromptToken[]` snapshots).
 - `src/core/engine.ts` — `PromptEngine` / `createPromptEngine` (`useSyncExternalStore`-compatible, structural trigger comparison, async submit guard/rollback).
-- `src/react/usePromptBox.ts` — React hook with `<StrictMode>` safety, stable ref merging, atomic horizontal nav, IME guards, and ARIA props.
-- `src/react/PromptBox.tsx` — Headless compound components (`PromptBox`, `.Input`, `.HighlightOverlay`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip`).
+- `src/react/usePromptBox.ts` — React hook with `<StrictMode>` safety, stable ref merging, atomic horizontal nav, token inspection (`activePreviewToken`, `inspectToken`, `dismissTokenPreview`), IME guards, and ARIA props.
+- `src/react/PromptBox.tsx` — Headless compound components (`PromptBox`, `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip`).

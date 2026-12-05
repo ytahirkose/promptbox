@@ -1,6 +1,6 @@
-# promptbox (v1.0.0)
+# promptbox (v1.1.0)
 
-> Zero-dependency headless AI prompt composer (`10,203 B` min+gzip core / `14,815 B` min+gzip with React) with inline `@mentions`, `/commands`, `<PromptBox.HighlightOverlay />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
+> Zero-dependency headless AI prompt composer (~10 KB min+gzip core / ~16 KB min+gzip with React) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -13,7 +13,7 @@
 ## Entrypoints
 
 - `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
-- `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `usePromptBox`, `usePromptBoxContext`).
+- `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.TokenPreview`, `PromptBoxTokenPreview`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `usePromptBox`, `usePromptBoxContext`).
 
 ## Key Options (`PromptBoxOptions`)
 
@@ -31,7 +31,7 @@
 
 - Root: `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`.
 - Popover & Options: `data-open`, `data-loading`, `data-active`, `aria-selected`.
-- HighlightOverlay & Attachments: `data-highlight-overlay`, `data-token-kind="mention|command|paste|attachment"`, `data-paste-kind`, `data-attachment-preview`.
+- HighlightOverlay, TokenPreview & Attachments: `data-highlight-overlay`, `data-promptbox-token-id`, `data-promptbox-token-preview`, `data-token-kind="mention|command|paste|attachment"`, `data-paste-kind`, `data-attachment-preview`.
 
 ## Quick React Example
 
@@ -48,6 +48,7 @@ import { PromptBox } from "promptbox/react";
     <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask AI..." />
   </div>
   <PromptBox.Popover portal />
+  <PromptBox.TokenPreview portal />
 </PromptBox>
 ```
 
@@ -65,7 +66,7 @@ const payload = engine.submit(); // payload.text expands all pastes and values
 ## Common Mistakes to Avoid
 
 1. **DO NOT hand-roll `contentEditable` or naive `<textarea>` regex `@` matching**: `contentEditable` breaks mobile keyboards, IME, and SSR; naive regex triggers on `user@example.com`.
-2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**: `<PromptBox.Input>` must have a transparent background and sit inside a `position: relative` container with `<PromptBox.HighlightOverlay />` behind it so pill `<mark>` highlights remain visible.
+2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**: `<PromptBox.Input>` must have a transparent background and sit inside a `position: relative` container with `<PromptBox.HighlightOverlay />` so `<span>` pill highlights remain visible and clickable (`pointer-events: auto` on token chips, `none` on plain text).
 3. **DO NOT add horizontal padding/margin to `[data-token-kind]` inside `<PromptBox.HighlightOverlay />`**: horizontal padding shifts mirror character metrics out of sync with the `<textarea>` caret.
 4. **DO NOT expect `[JSON · 42 lines]` inside `<textarea>` in default mode**: `pasteMode` defaults to `"tray"` (clean `PasteAttachment` in `<PromptBox.Attachments>`). Pass `pasteMode="inline"` if you want inline paste chips inside the textarea.
 5. **DO NOT read `displayText` for LLM prompts**: always submit `payload.text` (which expands all tray/inline pastes and canonical `mention.value` paths), while using `payload.mentions`, `payload.commands`, `payload.pastes`, and `payload.attachments` for metadata.

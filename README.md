@@ -1,6 +1,6 @@
 # promptbox
 
-Zero-dependency headless AI prompt composer (~10 KB core / ~14.5 KB React min+gzip) — no TipTap, no Lexical, no `contentEditable` bugs.
+Zero-dependency headless AI prompt composer (~10 KB core / ~16 KB React min+gzip) — no TipTap, no Lexical, no `contentEditable` bugs.
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
@@ -8,7 +8,7 @@ Zero-dependency headless AI prompt composer (~10 KB core / ~14.5 KB React min+gz
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](https://github.com/ytahirkose/promptbox/blob/main/tsconfig.json)
 [![MIT License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/ytahirkose/promptbox/blob/main/LICENSE)
 
-**[Live Demo →](https://ytahirkose.github.io/promptbox/)** · **[Full Guide & Recipes →](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md)**
+**[Live React 19 Demo →](https://ytahirkose.github.io/promptbox/)** · **[Full Guide & Recipes →](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md)**
 
 ## Install
 
@@ -37,6 +37,7 @@ export function ChatComposer() {
         <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask anything... (@ mention, / command)" />
       </div>
       <PromptBox.Popover portal />
+      <PromptBox.TokenPreview portal />
     </PromptBox>
   );
 }
@@ -44,8 +45,8 @@ export function ChatComposer() {
 
 ## Highlights
 
-- **Linear Token Stream (`PromptEngine`)**: Inline `@mentions`, `/commands`, and boundary-safe trigger matching (`user@example.com` never falsely triggers).
-- **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill `<mark>` highlights synced to `<textarea>` typography and scroll.
+- **Linear Token Stream & Hit-Testable Chips**: Inline `@mentions`, `/commands`, and boundary-safe trigger matching (`user@example.com` never falsely triggers), plus clickable/hoverable inline token `<span>` chips (`onTokenClick`, `onTokenHover`, `<PromptBox.TokenPreview />`).
+- **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill `<span>` highlights synced to `<textarea>` typography and scroll (`pointer-events: auto` on chips, `none` on plain text).
 - **Smart Paste-Collapse**: Auto-collapses 12+ line `JSON`, `Code`, or `Log` pastes into tray chips (Preview / Expand / Remove) or inline tokens while expanding full content in `payload.text`.
 - **IME / CJK & Atomic Editing**: 4-layer composition guard, atomic `ArrowLeft`/`ArrowRight`/`Backspace`/`Delete`, `Cmd/Ctrl+Z` chip undo, and structured-token `ArrowUp`/`ArrowDown` history.
 - **Production Reliability**: Failed async `onSubmit` rollback, validated file/image drops with `blob:` cleanup, React 18/19 `<StrictMode>` + SSR safe (`useSyncExternalStore`).
@@ -56,8 +57,8 @@ export function ChatComposer() {
 
 | Export | Package | Purpose |
 | --- | --- | --- |
-| `<PromptBox>` + subcomponents | `promptbox/react` | Headless `.Input`, `.HighlightOverlay`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip` |
-| `usePromptBox(options)` | `promptbox/react` | Hook returning `{ engine, state, getRootProps, getInputProps, submit, undo, redo }` |
+| `<PromptBox>` + subcomponents | `promptbox/react` | Headless `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip` |
+| `usePromptBox(options)` | `promptbox/react` | Hook returning `{ engine, state, activePreviewToken, inspectToken, dismissTokenPreview, getRootProps, getInputProps, submit, undo, redo }` |
 | `createPromptEngine(options)` | `promptbox` | Framework-agnostic state engine (`getSubmitPayload()`, `paste()`, `subscribe()`) |
 | `getCaretCoordinates` / `analyzePaste` | `promptbox` | Caret pixel coordinates, paste classification, and token/trigger utilities |
 
@@ -65,8 +66,8 @@ export function ChatComposer() {
 
 ## Documentation
 
-- **[Full Guide & Recipes (Tailwind v4, shadcn, Next.js, Shortcuts) →](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md)**
-- **[Live Interactive Playground →](https://ytahirkose.github.io/promptbox/)**
+- **[Full Guide & Recipes (TokenPreview, Tailwind v4, shadcn, Next.js) →](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md)**
+- **[Live React 19 Interactive Playground →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
 - **[AI Agent Context (`llms.txt`) →](https://github.com/ytahirkose/promptbox/blob/main/llms.txt)**
 

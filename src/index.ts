@@ -50,6 +50,7 @@ export {
 } from "./core/tokens.js";
 export { detectActiveTrigger, fuzzyFilterItems } from "./core/triggers.js";
 export type {
+  ActivePreviewToken,
   AtomicToken,
   CaretCoordinates,
   CommandToken,
@@ -69,6 +70,7 @@ export type {
   TextToken,
   TokenCursor,
   TokenKind,
+  TokenPreviewRect,
   TriggerConfig,
   TriggerItem,
   TriggerMatch,

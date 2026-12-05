@@ -1,6 +1,10 @@
 "use client";
 
-export { PromptBox, usePromptBoxContext } from "./PromptBox.js";
+export {
+  PromptBox,
+  PromptBoxTokenPreview,
+  usePromptBoxContext,
+} from "./PromptBox.js";
 export type {
   PromptBoxAttachmentsProps,
   PromptBoxAttachmentsRenderProps,
@@ -10,7 +14,10 @@ export type {
   PromptBoxPopoverProps,
   PromptBoxPopoverRenderProps,
   PromptBoxProps,
+  PromptBoxTokenPreviewHelpers,
+  PromptBoxTokenPreviewProps,
   PromptBoxTriggerProps,
 } from "./PromptBox.js";
 export { usePromptBox } from "./usePromptBox.js";
 export type { UsePromptBoxOptions, UsePromptBoxReturn } from "./usePromptBox.js";
+export type { ActivePreviewToken, TokenPreviewRect } from "../types.js";

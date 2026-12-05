@@ -30,10 +30,13 @@ import {
   snapOffsetOutsideAtomicToken,
 } from "../core/tokens.js";
 import type {
+  ActivePreviewToken,
+  AtomicToken,
   CaretCoordinates,
   PromptBoxOptions,
   PromptEngineState,
   PromptSubmitPayload,
+  TokenPreviewRect,
   TriggerItem,
 } from "../types.js";
 
@@ -43,6 +46,16 @@ const useIsomorphicLayoutEffect =
 export interface UsePromptBoxOptions extends PromptBoxOptions {
   /** Optional externally managed `PromptEngine` instance. */
   engine?: PromptEngine;
+  /** Optional callback fired when an inline atomic token chip is clicked in `HighlightOverlay`. */
+  onTokenClick?: (
+    token: AtomicToken,
+    event: MouseEvent<HTMLElement>,
+  ) => void;
+  /** Optional callback fired when an inline atomic token chip is hovered or left in `HighlightOverlay`. */
+  onTokenHover?: (
+    token: AtomicToken | null,
+    event?: MouseEvent<HTMLElement>,
+  ) => void;
 }
 
 type InputRefProp =
@@ -82,6 +95,14 @@ export interface UsePromptBoxReturn {
   removeAttachment: (id: string) => void;
   selectTriggerItem: (item: TriggerItem) => void;
   openTrigger: (char: string) => void;
+  activePreviewToken: ActivePreviewToken | null;
+  inspectToken: (token: AtomicToken, rect?: TokenPreviewRect) => void;
+  dismissTokenPreview: () => void;
+  onTokenClick: (token: AtomicToken, event: MouseEvent<HTMLElement>) => void;
+  onTokenHover: (
+    token: AtomicToken | null,
+    event?: MouseEvent<HTMLElement>,
+  ) => void;
 }
 
 /**
@@ -93,7 +114,17 @@ export interface UsePromptBoxReturn {
 export function usePromptBox(
   options: UsePromptBoxOptions = {},
 ): UsePromptBoxReturn {
-  const { engine: externalEngine, ...engineOptions } = options;
+  const {
+    engine: externalEngine,
+    onTokenClick: userOnTokenClick,
+    onTokenHover: userOnTokenHover,
+    ...engineOptions
+  } = options;
+
+  const onTokenClickRef = useRef(userOnTokenClick);
+  const onTokenHoverRef = useRef(userOnTokenHover);
+  onTokenClickRef.current = userOnTokenClick;
+  onTokenHoverRef.current = userOnTokenHover;
 
   const [ownedEngine] = useState<PromptEngine | null>(() =>
     externalEngine ? null : createPromptEngine(engineOptions),
@@ -134,6 +165,18 @@ export function usePromptBox(
   const isComposingRef = useRef(false);
   const compositionEndAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [activePreviewToken, setActivePreviewToken] =
+    useState<ActivePreviewToken | null>(null);
+
+  useEffect(() => {
+    if (!activePreviewToken) return;
+    const stillExists = state.tokens.some(
+      (t) => t.id === activePreviewToken.token.id,
+    );
+    if (!stillExists) {
+      setActivePreviewToken(null);
+    }
+  }, [activePreviewToken, state.tokens]);
 
   const userRefCacheRef = useRef<{
     userRef: InputRefProp;
@@ -445,6 +488,10 @@ export function usePromptBox(
               engine.dismissTrigger();
               return;
             }
+          } else if (e.key === "Escape" && activePreviewToken) {
+            e.preventDefault();
+            setActivePreviewToken(null);
+            return;
           }
 
           if (
@@ -542,6 +589,7 @@ export function usePromptBox(
       };
     },
     [
+      activePreviewToken,
       engine,
       getMergedInputRef,
       getOptionId,
@@ -587,6 +635,74 @@ export function usePromptBox(
     [engine],
   );
 
+  const inspectToken = useCallback(
+    (token: AtomicToken, rect?: TokenPreviewRect) => {
+      let resolvedRect: TokenPreviewRect;
+      if (rect) {
+        resolvedRect = {
+          top: rect.top,
+          left: rect.left,
+          bottom: rect.bottom,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        };
+      } else {
+        let domRect: DOMRect | undefined;
+        if (typeof document !== "undefined") {
+          const selector =
+            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+              ? `[data-promptbox-token-id="${CSS.escape(token.id)}"]`
+              : `[data-promptbox-token-id="${token.id.replace(/"/g, '\\"')}"]`;
+          domRect = document.querySelector(selector)?.getBoundingClientRect();
+        }
+        if (domRect) {
+          resolvedRect = {
+            top: domRect.top,
+            left: domRect.left,
+            bottom: domRect.bottom,
+            right: domRect.right,
+            width: domRect.width,
+            height: domRect.height,
+          };
+        } else {
+          const coords = getCaretCoordinates();
+          const top = coords?.viewportTop ?? 0;
+          const left = coords?.viewportLeft ?? 0;
+          const height = coords?.height ?? 20;
+          resolvedRect = {
+            top,
+            left,
+            bottom: top + height,
+            right: left + 80,
+            width: 80,
+            height,
+          };
+        }
+      }
+      setActivePreviewToken({ token, rect: resolvedRect });
+    },
+    [getCaretCoordinates],
+  );
+
+  const dismissTokenPreview = useCallback(() => {
+    setActivePreviewToken(null);
+  }, []);
+
+  const onTokenClick = useCallback(
+    (token: AtomicToken, event: MouseEvent<HTMLElement>) => {
+      onTokenClickRef.current?.(token, event);
+    },
+    [],
+  );
+
+  const onTokenHover = useCallback(
+    (token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => {
+      onTokenHoverRef.current?.(token, event);
+    },
+    [],
+  );
+
   return {
     engine,
     state,
@@ -606,5 +722,10 @@ export function usePromptBox(
     removeAttachment,
     selectTriggerItem,
     openTrigger,
+    activePreviewToken,
+    inspectToken,
+    dismissTokenPreview,
+    onTokenClick,
+    onTokenHover,
   };
 }

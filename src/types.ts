@@ -26,6 +26,8 @@ export interface MentionToken {
   label: string;
   /** Optional arbitrary metadata associated with the item. */
   meta?: Record<string, unknown>;
+  /** Optional structured preview/payload metadata associated with the token. */
+  data?: Record<string, unknown>;
 }
 
 /** Atomic inline slash-command chip (e.g., `/review`, `/explain`). */
@@ -40,6 +42,8 @@ export interface CommandToken {
   label: string;
   /** Optional arbitrary metadata associated with the command. */
   meta?: Record<string, unknown>;
+  /** Optional structured preview/payload metadata associated with the token. */
+  data?: Record<string, unknown>;
 }
 
 /** Atomic collapsed paste chip holding large multi-line pasted content. */
@@ -56,6 +60,8 @@ export interface PasteToken {
   chars: number;
   /** Compact chip label (e.g., `"JSON · 24 lines"`). */
   label: string;
+  /** Optional structured preview/payload metadata associated with the paste token. */
+  data?: Record<string, unknown>;
 }
 
 /** Union of all tokens that can exist in a prompt token stream. */
@@ -125,6 +131,7 @@ export interface TriggerItem<
   icon?: string;
   kind?: "mention" | "command";
   meta?: TMeta;
+  data?: Record<string, unknown>;
 }
 
 /** Configuration for a trigger character such as `@`, `/`, or `#`. */
@@ -170,6 +177,22 @@ export interface CaretCoordinates {
   viewportTop: number;
   /** Viewport-relative left coordinate in px (for `portal` positioning). */
   viewportLeft: number;
+}
+
+/** Bounding box rect for positioning `<PromptBox.TokenPreview>` cards. */
+export interface TokenPreviewRect {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  width: number;
+  height: number;
+}
+
+/** Active inspected token state stored by `usePromptBox`. */
+export interface ActivePreviewToken {
+  token: AtomicToken;
+  rect: TokenPreviewRect;
 }
 
 /** Structured payload emitted on prompt submission. */

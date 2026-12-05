@@ -34,6 +34,7 @@ import {
   snapOffsetOutsideAtomicToken,
 } from "../index.js";
 import type {
+  AtomicToken,
   CommandToken,
   MentionToken,
   PasteToken,
@@ -42,7 +43,7 @@ import type {
   TriggerConfig,
   TriggerItem,
 } from "../index.js";
-import { PromptBox } from "../react/index.js";
+import { PromptBox, PromptBoxTokenPreview } from "../react/index.js";
 
 afterEach(() => {
   cleanup();
@@ -1246,5 +1247,171 @@ describe("react/PromptBox", () => {
 
     fireEvent.keyDown(input, { key: "z", metaKey: true, shiftKey: true });
     expect(input.value).toBe("@app.ts ");
+  });
+
+  it("supports hit-testable HighlightOverlay token spans, onTokenClick/onTokenHover, and default <PromptBox.TokenPreview /> removal", () => {
+    expect(PromptBox.TokenPreview).toBe(PromptBoxTokenPreview);
+
+    const onRootClick = vi.fn();
+    const onRootHover = vi.fn();
+    const onOverlayClick = vi.fn();
+    const onOverlayHover = vi.fn();
+
+    const richTriggers: TriggerConfig[] = [
+      {
+        char: "@",
+        items: [
+          {
+            id: "eng",
+            label: "engine.ts",
+            value: "src/core/engine.ts",
+            data: {
+              language: "TypeScript",
+              lines: 420,
+              snippet: "export function createPromptEngine(opts) { ... }",
+            },
+          },
+        ],
+      },
+    ];
+
+    render(
+      <PromptBox
+        triggers={richTriggers}
+        onTokenClick={onRootClick}
+        onTokenHover={onRootHover}
+      >
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay
+            data-testid="interactive-overlay"
+            onTokenClick={onOverlayClick}
+            onTokenHover={onOverlayHover}
+          />
+          <PromptBox.Input aria-label="Interactive Composer" />
+        </div>
+        <PromptBox.Popover />
+        <PromptBox.TokenPreview />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Interactive Composer") as HTMLTextAreaElement;
+    const overlay = screen.getByTestId("interactive-overlay") as HTMLDivElement;
+    expect(overlay.style.pointerEvents).toBe("none");
+
+    fireEvent.change(input, { target: { value: "Review @eng", selectionStart: 11 } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("Review @engine.ts ");
+
+    const textSpan = overlay.querySelector('[data-token-kind="text"]') as HTMLElement;
+    expect(textSpan.style.pointerEvents).toBe("none");
+
+    const tokenSpan = overlay.querySelector('[data-promptbox-token-id]') as HTMLElement;
+    expect(tokenSpan.tagName).toBe("SPAN");
+    expect(tokenSpan.style.pointerEvents).toBe("auto");
+    expect(tokenSpan.style.cursor).toBe("pointer");
+    expect(tokenSpan.textContent).toBe("@engine.ts");
+
+    vi.spyOn(tokenSpan, "getBoundingClientRect").mockReturnValue({
+      top: 40,
+      left: 80,
+      bottom: 60,
+      right: 160,
+      width: 80,
+      height: 20,
+      x: 80,
+      y: 40,
+      toJSON: () => ({}),
+    });
+
+    // Hover & unhover
+    fireEvent.mouseEnter(tokenSpan);
+    expect(onRootHover).toHaveBeenCalledTimes(1);
+    expect(onRootHover.mock.calls[0]?.[0]?.kind).toBe("mention");
+    expect(onOverlayHover).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseLeave(tokenSpan);
+    expect(onRootHover).toHaveBeenLastCalledWith(null, expect.anything());
+    expect(onOverlayHover).toHaveBeenLastCalledWith(null, expect.anything());
+
+    // Click opens default TokenPreview card with trigger badge, label, and token.data snippet
+    fireEvent.click(tokenSpan);
+    expect(onRootClick).toHaveBeenCalledTimes(1);
+    expect(onOverlayClick).toHaveBeenCalledTimes(1);
+
+    const dialog = screen.getByRole("dialog", { name: /Inspect @engine\.ts/i });
+    expect(dialog.textContent).toContain("@");
+    expect(dialog.textContent).toContain("engine.ts");
+    expect(dialog.textContent).toContain("TypeScript");
+    expect(dialog.textContent).toContain("export function createPromptEngine");
+
+    // Clicking Remove Token deletes token from editor and dismisses preview
+    fireEvent.click(screen.getByRole("button", { name: /Remove Token/i }));
+    expect(input.value).toBe("Review  ");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("supports custom renderToken(token, helpers) with helpers.remove() / helpers.close() and Escape dismissal", () => {
+    const seededToken: MentionToken = {
+      id: "tok_seed_1",
+      kind: "mention",
+      trigger: "@",
+      value: "src/react/PromptBox.tsx",
+      label: "PromptBox.tsx",
+      data: { preview: "export const PromptBox = ..." },
+    };
+
+    render(
+      <PromptBox
+        initialTokens={[
+          { id: "txt_1", kind: "text", text: "Inspect " },
+          seededToken,
+          { id: "txt_2", kind: "text", text: " please" },
+        ]}
+      >
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay data-testid="seeded-overlay" />
+          <PromptBox.Input aria-label="Seeded Composer" />
+        </div>
+        <PromptBox.TokenPreview
+          portal
+          renderToken={(token: AtomicToken, helpers) => (
+            <div data-testid="custom-preview">
+              <span>Custom: {token.kind === "paste" ? token.label : token.value}</span>
+              <button type="button" onClick={helpers.close}>
+                Dismiss Custom
+              </button>
+              <button type="button" onClick={helpers.remove}>
+                Delete Custom
+              </button>
+            </div>
+          )}
+        />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Seeded Composer") as HTMLTextAreaElement;
+    const overlay = screen.getByTestId("seeded-overlay");
+    const chip = overlay.querySelector('[data-promptbox-token-id="tok_seed_1"]') as HTMLElement;
+    expect(chip).not.toBeNull();
+
+    fireEvent.click(chip);
+    const customPreview = screen.getByTestId("custom-preview");
+    expect(customPreview.textContent).toContain("Custom: src/react/PromptBox.tsx");
+
+    // Escape closes TokenPreview cleanly
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("custom-preview")).toBeNull();
+
+    // Re-open and test helpers.close()
+    fireEvent.click(chip);
+    expect(screen.getByTestId("custom-preview")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss Custom" }));
+    expect(screen.queryByTestId("custom-preview")).toBeNull();
+
+    // Re-open and test helpers.remove()
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Custom" }));
+    expect(screen.queryByTestId("custom-preview")).toBeNull();
+    expect(input.value).toBe("Inspect  please");
   });
 });

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-05
+
+### Added
+- **Interactive Inline Token Inspection & `<PromptBox.TokenPreview>`**:
+  - Added `activePreviewToken`, `inspectToken(token, rect?)`, and `dismissTokenPreview()` to `usePromptBox` / `PromptBoxContext` (`ActivePreviewToken`, `TokenPreviewRect`).
+  - Added `onTokenClick` and `onTokenHover` callbacks on `<PromptBox>` and `<PromptBox.HighlightOverlay>`.
+  - Updated `PromptBoxHighlightOverlay` to render hit-testable token `<span>` chips (`pointerEvents: "auto"`, `cursor: "pointer"`, `data-promptbox-token-id`, `zIndex: 20`) while keeping wrapper and non-token text `pointerEvents: "none"` so typing and text selection work normally.
+  - Added `<PromptBox.TokenPreview>` (`PromptBoxTokenPreview` exported from `promptbox/react`) with floating/portal positioning, Escape/outside-click dismissal, default preview card (trigger badge, label, `token.data`/`meta` metadata & snippet, Remove Token + Close buttons), and custom `renderToken(token, { remove, close })` support.
+  - Added optional `data?: Record<string, unknown>` on `MentionToken`, `CommandToken`, `PasteToken`, and `TriggerItem` (cloned and propagated by `PromptEngine`).
+- **Live React 19 Demo (`demo/index.html`)**: Upgraded the GitHub Pages playground to mount real React 19 + `./dist/react.js` via `<script type="importmap">` (with pure-engine offline fallback and status badge) showcasing `<PromptBox.TokenPreview />`, `<PromptBox.HighlightOverlay />`, `<PromptBox.Popover />`, and `<PromptBox.Attachments />`.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

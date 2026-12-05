@@ -28,12 +28,19 @@ function clonePlainValue<T>(value: T): T {
 
 /** Deep-clone a single `PromptToken` so snapshot mutations never alias history. */
 export function cloneToken(token: PromptToken): PromptToken {
-  if (token.kind === "text" || token.kind === "paste") {
+  if (token.kind === "text") {
     return { ...token };
+  }
+  if (token.kind === "paste") {
+    return {
+      ...token,
+      ...(token.data ? { data: clonePlainValue(token.data) } : {}),
+    };
   }
   return {
     ...token,
     meta: token.meta ? clonePlainValue(token.meta) : undefined,
+    ...(token.data ? { data: clonePlainValue(token.data) } : {}),
   };
 }
 
