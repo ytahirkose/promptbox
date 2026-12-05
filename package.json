@@ -1,6 +1,6 @@
 {
   "name": "promptbox",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, HighlightOverlay, IME safety, and undo/redo. Zero TipTap, zero Lexical.",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -64,7 +64,7 @@
     "type": "git",
     "url": "git+https://github.com/ytahirkose/promptbox.git"
   },
-  "homepage": "https://github.com/ytahirkose/promptbox#readme",
+  "homepage": "https://ytahirkose.github.io/promptbox/",
   "bugs": {
     "url": "https://github.com/ytahirkose/promptbox/issues"
   },

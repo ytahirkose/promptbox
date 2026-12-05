@@ -1,6 +1,9 @@
-# promptbox
+# promptbox (v1.0.0)
 
-> Zero-dependency headless AI prompt composer (~10 KB min+gzip core / ~14.4 KB with React) with inline `@mentions`, `/commands`, `<PromptBox.HighlightOverlay />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
+> Zero-dependency headless AI prompt composer (`10,203 B` min+gzip core / `14,815 B` min+gzip with React) with inline `@mentions`, `/commands`, `<PromptBox.HighlightOverlay />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
+
+- Live Demo: https://ytahirkose.github.io/promptbox/
+- Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
 
 ## Install
 
@@ -64,6 +67,6 @@ const payload = engine.submit(); // payload.text expands all pastes and values
 1. **DO NOT hand-roll `contentEditable` or naive `<textarea>` regex `@` matching**: `contentEditable` breaks mobile keyboards, IME, and SSR; naive regex triggers on `user@example.com`.
 2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**: `<PromptBox.Input>` must have a transparent background and sit inside a `position: relative` container with `<PromptBox.HighlightOverlay />` behind it so pill `<mark>` highlights remain visible.
 3. **DO NOT add horizontal padding/margin to `[data-token-kind]` inside `<PromptBox.HighlightOverlay />`**: horizontal padding shifts mirror character metrics out of sync with the `<textarea>` caret.
-4. **DO NOT expect `[JSON · 42 lines]` inside `<textarea>` in v0.2.0 default mode**: `pasteMode` defaults to `"tray"` (clean `PasteAttachment` in `<PromptBox.Attachments>`). Pass `pasteMode="inline"` if you want inline paste chips inside the textarea.
+4. **DO NOT expect `[JSON · 42 lines]` inside `<textarea>` in default mode**: `pasteMode` defaults to `"tray"` (clean `PasteAttachment` in `<PromptBox.Attachments>`). Pass `pasteMode="inline"` if you want inline paste chips inside the textarea.
 5. **DO NOT read `displayText` for LLM prompts**: always submit `payload.text` (which expands all tray/inline pastes and canonical `mention.value` paths), while using `payload.mentions`, `payload.commands`, `payload.pastes`, and `payload.attachments` for metadata.
 6. **DO NOT manually revoke `blob:` URLs before `onSubmit` finishes**: `promptbox` automatically revokes `blob:` URLs in `removeAttachment()`, `clear({ clearAttachments: true })`, and `destroy()`/`dispose()`, while keeping them alive during async submit rollback.

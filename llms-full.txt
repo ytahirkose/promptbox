@@ -1,6 +1,9 @@
-# promptbox v0.2.0 — Complete Reference
+# promptbox v1.0.0 — Complete Reference
 
-> Zero-dependency headless AI prompt composer (`dist/index.js`: `34,732 B` raw / `10,203 B` min+gzip core; `dist/react.js`: `49,587 B` raw / `14,753 B` min+gzip with React 18/19 bindings).
+> Zero-dependency headless AI prompt composer (`dist/index.js`: `34,732 B` raw / `10,203 B` min+gzip core; `dist/react.js`: `49,875 B` raw / `14,815 B` min+gzip with React 18/19 bindings).
+
+- Live Demo: https://ytahirkose.github.io/promptbox/
+- Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
 
 ## Installation
 

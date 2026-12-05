@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-05
+
+### Added
+- **Documentation & Live Playground**: Added comprehensive [`docs/GUIDE.md`](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md), slimmed `README.md`, and upgraded `demo/index.html` with Copy JSON buttons, overflow scroll cues, and a one-click Sample Prompt preset.
+- **Stable `1.0.0` Release**: Finalized headless core (`10,203 B` min+gzip) and React 18/19 compound primitive APIs (`14,815 B` min+gzip) with GitHub Pages demo homepage (`https://ytahirkose.github.io/promptbox/`).
+
+### Fixed
+- **HighlightOverlay Zero-Ghosting Alignment (`PromptBoxHighlightOverlay` & `demo/index.html`)**: Synced `whiteSpace`, `wordBreak`, `overflowWrap`, and scrollbar-aware `clientWidth`/`clientHeight` dimensions, and enforced `color: transparent` across all overlay text spans and `<mark>` pills so characters never double-render or ghost across OS/zoom levels.
+- **Demo Initial Live Payload**: Live Payload Inspector (`getSubmitPayload()`) now renders immediately on initial load alongside `esm.sh/promptbox@1.0.0` and inline fallback support.
+
 ## [0.2.0] - 2026-12-05
 
 ### Fixed

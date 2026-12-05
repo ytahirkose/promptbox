@@ -250,6 +250,9 @@ const SYNCED_MIRROR_STYLES = [
   "textAlign",
   "textIndent",
   "textTransform",
+  "whiteSpace",
+  "wordBreak",
+  "overflowWrap",
   "boxSizing",
   "paddingTop",
   "paddingRight",
@@ -293,10 +296,20 @@ const PromptBoxHighlightOverlay = forwardRef<
       }
     }
     if (textarea.clientWidth > 0) {
-      overlay.style.width = `${textarea.offsetWidth}px`;
+      const borderX =
+        cs.boxSizing === "border-box"
+          ? (parseFloat(cs.borderLeftWidth) || 0) +
+            (parseFloat(cs.borderRightWidth) || 0)
+          : 0;
+      overlay.style.width = `${textarea.clientWidth + borderX}px`;
     }
     if (textarea.clientHeight > 0) {
-      overlay.style.height = `${textarea.offsetHeight}px`;
+      const borderY =
+        cs.boxSizing === "border-box"
+          ? (parseFloat(cs.borderTopWidth) || 0) +
+            (parseFloat(cs.borderBottomWidth) || 0)
+          : 0;
+      overlay.style.height = `${textarea.clientHeight + borderY}px`;
     }
     overlay.scrollTop = textarea.scrollTop;
     overlay.scrollLeft = textarea.scrollLeft;
@@ -355,7 +368,11 @@ const PromptBoxHighlightOverlay = forwardRef<
       {spans.map((span) => {
         if (span.token.kind === "text") {
           return (
-            <span key={span.token.id} data-token-kind="text">
+            <span
+              key={span.token.id}
+              data-token-kind="text"
+              style={{ color: "transparent" }}
+            >
               {span.display}
             </span>
           );
