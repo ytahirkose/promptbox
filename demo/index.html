@@ -381,16 +381,20 @@
     <script type="module">
       let mod;
       try {
-        mod = await import("../dist/index.js");
-      } catch (localErr) {
+        mod = await import("./dist/index.js");
+      } catch {
         try {
-          mod = await import("https://esm.sh/promptbox@0.2.0");
-        } catch {
-          const el = document.getElementById("loadError");
-          el.style.display = "block";
-          el.textContent =
-            "Unable to load ../dist/index.js over file:// due to browser CORS restrictions. Serve the package root over HTTP (e.g. `npx serve .` or `python3 -m http.server`) and open /demo/index.html.";
-          throw localErr;
+          mod = await import("../dist/index.js");
+        } catch (localErr) {
+          try {
+            mod = await import("https://esm.sh/promptbox@0.2.0");
+          } catch {
+            const el = document.getElementById("loadError");
+            el.style.display = "block";
+            el.textContent =
+              "Unable to load promptbox bundle over file:// due to browser CORS restrictions. Serve the package root over HTTP (e.g. `npx serve .` or `python3 -m http.server`) and open /demo/index.html.";
+            throw localErr;
+          }
         }
       }
 

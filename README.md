@@ -1,10 +1,13 @@
 # promptbox
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
+[![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
 [![license](https://img.shields.io/npm/l/promptbox.svg)](./LICENSE)
 [![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 
 **The Cursor / Claude-grade AI prompt composer — ~10 KB min+gzip core (`10,203 B`) / ~14.4 KB with React (`14,753 B`), zero runtime deps.**
+
+**[Try the Live Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 
 ```bash
 npm install promptbox
