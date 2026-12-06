@@ -1414,4 +1414,213 @@ describe("react/PromptBox", () => {
     expect(screen.queryByTestId("custom-preview")).toBeNull();
     expect(input.value).toBe("Inspect  please");
   });
+
+  it("blocks Enter submit and trigger selection during CJK/IME composition (even without keyCode 229) and commits on compositionEnd", () => {
+    const onSubmit = vi.fn();
+    const baseNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow);
+
+    render(
+      <PromptBox triggers={DEFAULT_TRIGGERS} onSubmit={onSubmit}>
+        <PromptBox.Input aria-label="IME Composer" />
+        <PromptBox.Popover />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("IME Composer") as HTMLTextAreaElement;
+
+    // Open @ trigger popover first, then begin IME composition
+    fireEvent.change(input, { target: { value: "@app", selectionStart: 4 } });
+    expect(screen.getByRole("listbox")).toBeTruthy();
+
+    fireEvent.compositionStart(input);
+    // Pure Enter keyDown (no keyCode: 229) while isComposingRef is active must NOT select trigger or submit
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(input.value).toBe("@app");
+
+    // End IME composition with committed CJK text
+    fireEvent.compositionEnd(input, {
+      target: { value: "こんにちは", selectionStart: 5 },
+    });
+    expect(input.value).toBe("こんにちは");
+    expect(screen.queryByRole("listbox")).toBeNull();
+
+    // Stray Enter within 50ms post-compositionEnd (WebKit IME quirk) must still NOT submit
+    nowSpy.mockReturnValue(baseNow + 20);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // After the 50ms guard window expires, Enter submits the composed CJK text
+    nowSpy.mockReturnValue(baseNow + 60);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0]?.[0].text).toBe("こんにちは");
+  });
+
+  it("auto-dismisses <PromptBox.TokenPreview /> when inspected token is removed via engine.removeToken() or engine.clear()", () => {
+    const tokenA: MentionToken = {
+      id: "tok_a",
+      kind: "mention",
+      trigger: "@",
+      value: "src/alpha.ts",
+      label: "alpha.ts",
+    };
+    const tokenB: MentionToken = {
+      id: "tok_b",
+      kind: "mention",
+      trigger: "@",
+      value: "src/beta.ts",
+      label: "beta.ts",
+    };
+    const engine = createPromptEngine({
+      initialTokens: [
+        { id: "t1", kind: "text", text: "Compare " },
+        tokenA,
+        { id: "t2", kind: "text", text: " and " },
+        tokenB,
+      ],
+    });
+
+    render(
+      <PromptBox engine={engine}>
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay data-testid="auto-dismiss-overlay" />
+          <PromptBox.Input aria-label="Auto Dismiss Composer" />
+        </div>
+        <PromptBox.TokenPreview />
+      </PromptBox>,
+    );
+
+    const overlay = screen.getByTestId("auto-dismiss-overlay");
+    const chipA = overlay.querySelector('[data-promptbox-token-id="tok_a"]') as HTMLElement;
+    expect(chipA).not.toBeNull();
+
+    fireEvent.click(chipA);
+    expect(screen.getByRole("dialog", { name: /Inspect @alpha\.ts/i })).toBeTruthy();
+
+    // Removing a different token leaves the inspected token preview open
+    act(() => {
+      engine.removeToken("tok_b");
+    });
+    expect(screen.getByRole("dialog", { name: /Inspect @alpha\.ts/i })).toBeTruthy();
+
+    // Removing the currently inspected token auto-dismisses TokenPreview
+    act(() => {
+      engine.removeToken("tok_a");
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Re-insert and inspect a fresh token, then verify engine.clear() also auto-dismisses
+    const tokenC: MentionToken = {
+      id: "tok_c",
+      kind: "mention",
+      trigger: "@",
+      value: "src/gamma.ts",
+      label: "gamma.ts",
+    };
+    act(() => {
+      engine.insertToken(tokenC);
+    });
+    const chipC = overlay.querySelector('[data-promptbox-token-id="tok_c"]') as HTMLElement;
+    expect(chipC).not.toBeNull();
+
+    fireEvent.click(chipC);
+    expect(screen.getByRole("dialog", { name: /Inspect @gamma\.ts/i })).toBeTruthy();
+
+    act(() => {
+      engine.clear();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("enforces maxFiles and maxFileSize attachment guardrails via React drop/paste and engine with typed onFileRejected reasons", () => {
+    const createObjectURL = vi.fn(() => "blob:guardrail");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+
+    const onFilesAdded = vi.fn();
+    const onFileRejected = vi.fn<(rejected: RejectedFile[]) => void>();
+
+    render(
+      <PromptBox
+        maxFiles={2}
+        maxFileSize={10}
+        onFilesAdded={onFilesAdded}
+        onFileRejected={onFileRejected}
+      >
+        <PromptBox.Attachments />
+        <PromptBox.Input aria-label="Guardrail Composer" />
+      </PromptBox>,
+    );
+
+    const input = screen.getByLabelText("Guardrail Composer") as HTMLTextAreaElement;
+    const exactFile = new File(["0123456789"], "exact.txt", { type: "text/plain" }); // 10 bytes == maxFileSize
+    const oversizedFile = new File(["0123456789!"], "oversized.txt", { type: "text/plain" }); // 11 bytes > maxFileSize
+    const secondFile = new File(["hello"], "second.txt", { type: "text/plain" }); // 5 bytes
+    const excessFile = new File(["four"], "excess.txt", { type: "text/plain" }); // 4 bytes, exceeds maxFiles=2
+
+    const droppedFiles = [exactFile, oversizedFile, secondFile, excessFile];
+    fireEvent.drop(input.parentElement!, {
+      dataTransfer: {
+        files: {
+          length: droppedFiles.length,
+          item: (i: number) => droppedFiles[i] ?? null,
+        },
+      },
+    });
+
+    expect(onFilesAdded).toHaveBeenCalledTimes(1);
+    expect(onFilesAdded.mock.calls[0]?.[0].map((f: { name: string }) => f.name)).toEqual([
+      "exact.txt",
+      "second.txt",
+    ]);
+
+    expect(onFileRejected).toHaveBeenCalledTimes(1);
+    const firstRejections = onFileRejected.mock.calls[0]![0];
+    expect(firstRejections.map((r) => ({ name: r.file.name, reason: r.reason }))).toEqual([
+      { name: "oversized.txt", reason: "maxFileSize" },
+      { name: "excess.txt", reason: "maxFiles" },
+    ]);
+    expect(firstRejections[0]?.message).toContain("10 bytes");
+    expect(firstRejections[1]?.message).toContain("(2)");
+
+    // Subsequent paste of a file while already at maxFiles=2 is also rejected with reason "maxFiles"
+    const pastedExcess = new File(["img"], "pasted-excess.png", { type: "image/png" });
+    fireEvent.paste(input, {
+      clipboardData: {
+        files: { length: 1, item: (i: number) => (i === 0 ? pastedExcess : null) },
+        getData: () => "",
+      },
+    });
+
+    expect(onFileRejected).toHaveBeenCalledTimes(2);
+    expect(onFileRejected.mock.calls[1]![0].map((r) => ({ name: r.file.name, reason: r.reason }))).toEqual([
+      { name: "pasted-excess.png", reason: "maxFiles" },
+    ]);
+    expect(revokeObjectURL).toHaveBeenCalled();
+
+    expect(screen.getByText("exact.txt")).toBeTruthy();
+    expect(screen.getByText("second.txt")).toBeTruthy();
+    expect(screen.queryByText("oversized.txt")).toBeNull();
+    expect(screen.queryByText("excess.txt")).toBeNull();
+    expect(screen.queryByText("pasted-excess.png")).toBeNull();
+
+    // maxFiles: 0 rejects all file attachments while paste attachments do not consume maxFiles quota
+    const zeroRejected = vi.fn<(rejected: RejectedFile[]) => void>();
+    const zeroEngine = createPromptEngine({
+      maxFiles: 0,
+      pasteMode: "tray",
+      collapsePasteLines: 2,
+      onFileRejected: zeroRejected,
+    });
+    zeroEngine.paste("line1\nline2\nline3");
+    zeroEngine.addAttachments([
+      { id: "f0", name: "blocked.txt", type: "text/plain", size: 1 },
+    ]);
+    expect(zeroEngine.getSnapshot().attachments).toHaveLength(1);
+    expect(zeroEngine.getSnapshot().attachments[0]?.kind).toBe("paste");
+    expect(zeroRejected).toHaveBeenCalledTimes(1);
+    expect(zeroRejected.mock.calls[0]?.[0][0]?.reason).toBe("maxFiles");
+  });
 });
