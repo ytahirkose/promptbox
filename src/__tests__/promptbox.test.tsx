@@ -15,9 +15,13 @@ import {
   analyzePaste,
   countLines,
   createPromptEngine,
+  createStorageDraftAdapter,
   deleteBackward,
   deleteForward,
+  deserializeDraft,
   detectActiveTrigger,
+  estimatePromptTokens,
+  estimateTextTokens,
   expandPasteToken,
   extractFilesFromClipboard,
   fuzzyFilterItems,
@@ -29,6 +33,7 @@ import {
   insertToken,
   reconcileTextChange,
   removeToken,
+  serializeDraft,
   serializeTokens,
   shouldSkipSyntheticFilenamePaste,
   snapOffsetOutsideAtomicToken,
@@ -36,14 +41,19 @@ import {
 import type {
   AtomicToken,
   CommandToken,
+  DraftAdapter,
+  DraftStorageLike,
   MentionToken,
   PasteToken,
   PromptSubmitPayload,
   RejectedFile,
+  SerializedPromptDraft,
+  TokenEstimate,
+  TokenEstimateOptions,
   TriggerConfig,
   TriggerItem,
 } from "../index.js";
-import { PromptBox, PromptBoxTokenPreview } from "../react/index.js";
+import { PromptBox, PromptBoxTokenPreview, usePromptBox } from "../react/index.js";
 
 afterEach(() => {
   cleanup();
@@ -1622,5 +1632,241 @@ describe("react/PromptBox", () => {
     expect(zeroEngine.getSnapshot().attachments[0]?.kind).toBe("paste");
     expect(zeroRejected).toHaveBeenCalledTimes(1);
     expect(zeroRejected.mock.calls[0]?.[0][0]?.reason).toBe("maxFiles");
+  });
+
+  it("core/budget: estimateTextTokens and estimatePromptTokens handle CJK, Latin, punctuation, inline/tray pastes, files, and custom tokenizers without double-counting", () => {
+    expect(estimateTextTokens("")).toBe(0);
+    // CJK characters receive higher weight (~1.5 tokens/char) vs naive length/4
+    const cjkTokens = estimateTextTokens("你好世界");
+    expect(cjkTokens).toBeGreaterThanOrEqual(4);
+
+    // Latin/numeric + punctuation
+    const latinTokens = estimateTextTokens("Hello, world! 12345");
+    expect(latinTokens).toBeGreaterThanOrEqual(4);
+    expect(latinTokens).toBeLessThan(12);
+
+    // Custom tokenizer callback overrides heuristic
+    expect(estimateTextTokens("one two three", (t) => t.split(" ").length)).toBe(3);
+
+    // Inline PasteToken + tray PasteAttachment + FileAttachment without double-counting
+    const inlineEngine = createPromptEngine({
+      pasteMode: "inline",
+      collapsePasteLines: 2,
+    });
+    inlineEngine.insertText("Review ");
+    inlineEngine.insertToken({
+      kind: "mention",
+      trigger: "@",
+      value: "src/index.ts",
+      label: "index.ts",
+    });
+    inlineEngine.insertText(" ");
+    inlineEngine.paste("const a = 1;\nconst b = 2;\nconst c = 3;");
+
+    const inlineStateEst = estimatePromptTokens(inlineEngine.getSnapshot());
+    const inlinePayloadEst = estimatePromptTokens(inlineEngine.getSubmitPayload());
+    expect(inlineStateEst).toEqual(inlinePayloadEst);
+    expect(inlineStateEst.pasteCount).toBe(1);
+    expect(inlineStateEst.pasteChars).toBe("const a = 1;\nconst b = 2;\nconst c = 3;".length);
+    expect(inlineStateEst.pasteTokens).toBeGreaterThan(0);
+    expect(inlineStateEst.textTokens).toBeGreaterThan(0);
+    expect(inlineStateEst.totalTokens).toBe(
+      inlineStateEst.textTokens + inlineStateEst.pasteTokens,
+    );
+
+    // Tray PasteAttachment + FileAttachment
+    const trayEngine = createPromptEngine({
+      pasteMode: "tray",
+      collapsePasteLines: 2,
+    });
+    trayEngine.insertText("Check logs");
+    trayEngine.paste("line1\nline2\nline3");
+    trayEngine.addAttachments([
+      { id: "file_1", name: "trace.json", type: "application/json", size: 2048 },
+    ]);
+
+    const trayPayloadEst = estimatePromptTokens(trayEngine.getSubmitPayload(), {
+      maxTokens: 5,
+      fileAttachmentTokens: 10,
+    });
+    expect(trayPayloadEst.pasteCount).toBe(1);
+    expect(trayPayloadEst.fileCount).toBe(1);
+    expect(trayPayloadEst.attachmentTokens).toBe(10);
+    expect(trayPayloadEst.totalTokens).toBe(
+      trayPayloadEst.textTokens + trayPayloadEst.pasteTokens + 10,
+    );
+    expect(trayPayloadEst.maxTokens).toBe(5);
+    expect(trayPayloadEst.isOverBudget).toBe(true);
+    expect(trayPayloadEst.remainingTokens).toBe(5 - trayPayloadEst.totalTokens);
+    // Should match snapshot estimate identically (no double counting of payload.pastes or payload.text)
+    expect(
+      estimatePromptTokens(trayEngine.getSnapshot(), {
+        maxTokens: 5,
+        fileAttachmentTokens: 10,
+      }),
+    ).toEqual(trayPayloadEst);
+  });
+
+  it("core/draft: serializeDraft, deserializeDraft, and createStorageDraftAdapter preserve rich tokens/pastes, omit Files, and survive corrupt JSON / QuotaExceededError / null storage", () => {
+    const engine = createPromptEngine({
+      pasteMode: "tray",
+      collapsePasteLines: 2,
+    });
+    engine.insertText("Inspect ");
+    engine.insertToken({
+      kind: "mention",
+      trigger: "@",
+      value: "src/app.ts",
+      label: "app.ts",
+      data: { lines: 42 },
+    });
+    engine.insertText(" with ");
+    engine.insertToken({
+      kind: "command",
+      trigger: "/",
+      value: "review",
+      label: "review",
+    });
+    engine.insertToken({
+      id: "pst_inline_1",
+      kind: "paste",
+      pasteKind: "Code",
+      text: "fn main() {}",
+      lines: 1,
+      chars: 12,
+      label: "Code · 1 line",
+    });
+    engine.paste("tray1\ntray2\ntray3");
+    engine.addAttachments([
+      {
+        id: "img_1",
+        name: "shot.png",
+        type: "image/png",
+        size: 1234,
+        file: new File(["png"], "shot.png", { type: "image/png" }),
+        previewUrl: "blob:http://localhost/123",
+      },
+    ]);
+
+    const json = serializeDraft(engine.getSnapshot());
+    expect(json).not.toContain("shot.png");
+    expect(json).not.toContain("blob:http://localhost/123");
+
+    const parsed: SerializedPromptDraft | null = deserializeDraft(json);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe(1);
+    expect(parsed?.tokens.map((t) => t.kind)).toEqual([
+      "text",
+      "mention",
+      "text",
+      "command",
+      "paste",
+    ]);
+    expect(parsed?.pasteAttachments).toHaveLength(1);
+    expect(parsed?.pasteAttachments[0]?.content).toBe("tray1\ntray2\ntray3");
+
+    // Resilient to corrupt JSON, wrong version, and empty inputs
+    expect(deserializeDraft("")).toBeNull();
+    expect(deserializeDraft(null)).toBeNull();
+    expect(deserializeDraft("{bad json")).toBeNull();
+    expect(deserializeDraft(JSON.stringify({ version: 2, tokens: [] }))).toBeNull();
+
+    // Storage adapter round-trip
+    const mem = new Map<string, string>();
+    const storage: DraftStorageLike = {
+      getItem: (k) => mem.get(k) ?? null,
+      setItem: (k, v) => {
+        mem.set(k, v);
+      },
+      removeItem: (k) => {
+        mem.delete(k);
+      },
+    };
+    const adapter: DraftAdapter = createStorageDraftAdapter("draft:1", storage);
+    expect(adapter.save(engine.getSnapshot())).toBe(true);
+    expect(adapter.load()?.pasteAttachments).toHaveLength(1);
+    adapter.clear();
+    expect(adapter.load()).toBeNull();
+
+    // Resilient to QuotaExceededError
+    const fullStorage: DraftStorageLike = {
+      getItem: () => "{corrupt",
+      setItem: () => {
+        throw new DOMException("QuotaExceededError", "QuotaExceededError");
+      },
+      removeItem: () => {
+        throw new Error("denied");
+      },
+    };
+    const failingAdapter = createStorageDraftAdapter("draft:full", fullStorage);
+    expect(failingAdapter.save(engine.getSnapshot())).toBe(false);
+    expect(failingAdapter.load()).toBeNull();
+    expect(() => failingAdapter.clear()).not.toThrow();
+
+    // Resilient to SSR null storage
+    const ssrAdapter = createStorageDraftAdapter("draft:ssr", null);
+    expect(ssrAdapter.save(engine.getSnapshot())).toBe(false);
+    expect(ssrAdapter.load()).toBeNull();
+    expect(() => ssrAdapter.clear()).not.toThrow();
+  });
+
+  it("react/PromptBox: exposes getTokenEstimate(options) on usePromptBox and uses ownerDocument.defaultView.getComputedStyle across iframes", () => {
+    const estimates: TokenEstimate[] = [];
+    function BudgetProbe() {
+      const box = usePromptBox({ initialValue: "Hello world" });
+      const opts: TokenEstimateOptions = { maxTokens: 20 };
+      const est = box.getTokenEstimate(opts);
+      estimates.push(est);
+      return (
+        <div>
+          <textarea {...box.getInputProps({ "aria-label": "Budget Input" })} />
+          <span data-testid="budget-readout">
+            {est.totalTokens}/{est.maxTokens}:{String(est.isOverBudget)}
+          </span>
+        </div>
+      );
+    }
+
+    render(<BudgetProbe />);
+    expect(screen.getByTestId("budget-readout").textContent).toBe("3/20:false");
+    fireEvent.change(screen.getByLabelText("Budget Input"), {
+      target: {
+        value: "This is a much longer prompt exceeding twenty tokens when estimated by budget helper!",
+        selectionStart: 85,
+      },
+    });
+    expect(estimates.at(-1)?.isOverBudget).toBe(true);
+    expect((estimates.at(-1)?.remainingTokens ?? 0) < 0).toBe(true);
+
+    cleanup();
+
+    // Cross-document iframe defaultView.getComputedStyle check
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    try {
+      const iframeDoc = iframe.contentDocument!;
+      const iframeWin = iframe.contentWindow!;
+      const iframeContainer = iframeDoc.createElement("div");
+      iframeDoc.body.appendChild(iframeContainer);
+
+      const iframeGetComputedStyle = vi.spyOn(iframeWin, "getComputedStyle");
+      const mainGetComputedStyle = vi.spyOn(window, "getComputedStyle");
+
+      render(
+        <PromptBox initialValue="iframe text">
+          <div style={{ position: "relative" }}>
+            <PromptBox.HighlightOverlay />
+            <PromptBox.Input aria-label="Iframe Input" />
+          </div>
+        </PromptBox>,
+        { container: iframeContainer },
+      );
+
+      expect(iframeGetComputedStyle).toHaveBeenCalled();
+      expect(mainGetComputedStyle).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      iframe.remove();
+    }
   });
 });

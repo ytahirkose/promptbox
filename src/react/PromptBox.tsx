@@ -167,7 +167,7 @@ const PromptBoxInput = forwardRef<HTMLTextAreaElement, PromptBoxInputProps>(
       const el = ctx.inputRef.current;
       if (!el) return;
 
-      const cs = window.getComputedStyle(el);
+      const cs = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
       const fontSize = parseFloat(cs.fontSize) || 16;
       const lineHeight = parseFloat(cs.lineHeight) || Math.round(fontSize * 1.4);
       const paddingY =
@@ -310,7 +310,9 @@ const PromptBoxHighlightOverlay = forwardRef<
     const overlay = overlayRef.current;
     if (!textarea || !overlay) return;
 
-    const cs = window.getComputedStyle(textarea);
+    const cs = (textarea.ownerDocument.defaultView ?? window).getComputedStyle(
+      textarea,
+    );
     for (const prop of SYNCED_MIRROR_STYLES) {
       const value = cs[prop];
       if (value) {

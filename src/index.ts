@@ -1,4 +1,21 @@
+export {
+  estimatePromptTokens,
+  estimateTextTokens,
+  type TokenCounter,
+  type TokenEstimate,
+  type TokenEstimateInput,
+  type TokenEstimateOptions,
+} from "./core/budget.js";
 export { getCaretCoordinates } from "./core/caret.js";
+export {
+  createStorageDraftAdapter,
+  deserializeDraft,
+  serializeDraft,
+  type DraftAdapter,
+  type DraftInput,
+  type DraftStorageLike,
+  type SerializedPromptDraft,
+} from "./core/draft.js";
 export { PromptEngine, createPromptEngine } from "./core/engine.js";
 export {
   PromptHistory,
