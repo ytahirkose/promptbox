@@ -18,6 +18,11 @@ import type {
   SyntheticEvent,
   TextareaHTMLAttributes,
 } from "react";
+import {
+  estimatePromptTokens,
+  type TokenEstimate,
+  type TokenEstimateOptions,
+} from "../core/budget.js";
 import { getCaretCoordinates as measureCaretCoordinates } from "../core/caret.js";
 import { createPromptEngine } from "../core/engine.js";
 import type { PromptEngine } from "../core/engine.js";
@@ -72,6 +77,7 @@ export interface UsePromptBoxReturn {
   getOptionId: (index: number) => string;
   isDragging: boolean;
   getCaretCoordinates: (offset?: number) => CaretCoordinates | null;
+  getTokenEstimate: (options?: TokenEstimateOptions) => TokenEstimate;
   getRootProps: <T extends HTMLAttributes<HTMLDivElement>>(props?: T) => T & {
     "data-empty": "true" | "false";
     "data-open": "true" | "false";
@@ -270,6 +276,13 @@ export function usePromptBox(
       const targetOffset =
         offset ?? snap.activeTrigger?.startOffset ?? snap.cursorOffset;
       return measureCaretCoordinates(el, targetOffset);
+    },
+    [engine],
+  );
+
+  const getTokenEstimate = useCallback(
+    (estimateOptions?: TokenEstimateOptions): TokenEstimate => {
+      return estimatePromptTokens(engine.getSnapshot(), estimateOptions);
     },
     [engine],
   );
@@ -711,6 +724,7 @@ export function usePromptBox(
     getOptionId,
     isDragging,
     getCaretCoordinates,
+    getTokenEstimate,
     getRootProps,
     getInputProps,
     submit,

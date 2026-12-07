@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **Token & Character Budget Estimator (`src/core/budget.ts`)**: Exported `estimateTextTokens`, `estimatePromptTokens`, `TokenEstimateOptions`, `TokenEstimate`, `TokenEstimateInput`, and `TokenCounter`, plus `getTokenEstimate(options?: TokenEstimateOptions): TokenEstimate` on `usePromptBox`. Handles CJK, Latin/numeric, punctuation, inline `PasteToken`s, tray `PasteAttachment`s, and `FileAttachment`s without double-counting, and supports custom `tokenizer` and `maxTokens` / `isOverBudget`.
+- **Rich Token Draft Persistence (`src/core/draft.ts`)**: Exported `SerializedPromptDraft`, `DraftStorageLike`, `DraftAdapter`, `DraftInput`, `serializeDraft`, `deserializeDraft`, and `createStorageDraftAdapter`. Serializes version 1 JSON preserving `@mentions`, `/commands`, `PasteToken`s, and tray `PasteAttachment`s while safely omitting `File` objects, and gracefully handles corrupt JSON, `QuotaExceededError`, and SSR `null` storage.
+
+### Fixed
+- **Cross-Document / Iframe Computed Styles (`src/react/PromptBox.tsx`)**: Replaced `window.getComputedStyle(...)` in `PromptBoxInput` auto-resize and `PromptBoxHighlightOverlay` metric syncing with `(el.ownerDocument.defaultView ?? window).getComputedStyle(...)` so editors rendered inside iframes or portal documents read styles from the owning window.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

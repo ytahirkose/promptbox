@@ -49,7 +49,9 @@ export function ChatComposer() {
 - **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill `<span>` highlights synced to `<textarea>` typography and scroll (`pointer-events: auto` on chips, `none` on plain text).
 - **Smart Paste-Collapse**: Auto-collapses 12+ line `JSON`, `Code`, or `Log` pastes into tray chips (Preview / Expand / Remove) or inline tokens while expanding full content in `payload.text`.
 - **IME / CJK & Atomic Editing**: 4-layer composition guard, atomic `ArrowLeft`/`ArrowRight`/`Backspace`/`Delete`, `Cmd/Ctrl+Z` chip undo, and structured-token `ArrowUp`/`ArrowDown` history.
-- **Production Reliability**: Failed async `onSubmit` rollback, validated file/image drops with `blob:` cleanup, React 18/19 `<StrictMode>` + SSR safe (`useSyncExternalStore`).
+- **Token & Character Budget Estimator**: Zero-dep `estimateTextTokens`, `estimatePromptTokens`, and `usePromptBox().getTokenEstimate(options)` handling CJK, Latin/numeric, punctuation, inline `PasteToken`s, tray `PasteAttachment`s, and `FileAttachment`s without double-counting, with custom `tokenizer` and `maxTokens` / `isOverBudget`.
+- **Rich Token Draft Persistence**: Versioned JSON `serializeDraft` / `deserializeDraft` and `createStorageDraftAdapter(key, storage)` preserving `@mentions`, `/commands`, `PasteToken`s, and tray `PasteAttachment`s while safely omitting `File` objects and surviving corrupt JSON / `QuotaExceededError` / SSR `null` storage.
+- **Production Reliability**: Failed async `onSubmit` rollback, validated file/image drops with `blob:` cleanup, cross-document/iframe `defaultView.getComputedStyle` support, React 18/19 `<StrictMode>` + SSR safe (`useSyncExternalStore`).
 
 ---
 
@@ -58,8 +60,9 @@ export function ChatComposer() {
 | Export | Package | Purpose |
 | --- | --- | --- |
 | `<PromptBox>` + subcomponents | `promptbox/react` | Headless `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip` |
-| `usePromptBox(options)` | `promptbox/react` | Hook returning `{ engine, state, activePreviewToken, inspectToken, dismissTokenPreview, getRootProps, getInputProps, submit, undo, redo }` |
+| `usePromptBox(options)` | `promptbox/react` | Hook returning `{ engine, state, getTokenEstimate, activePreviewToken, inspectToken, dismissTokenPreview, getRootProps, getInputProps, submit, undo, redo }` |
 | `createPromptEngine(options)` | `promptbox` | Framework-agnostic state engine (`getSubmitPayload()`, `paste()`, `subscribe()`) |
+| `estimatePromptTokens` / `serializeDraft` / `createStorageDraftAdapter` | `promptbox` | Token/character budget estimation and versioned rich-token draft persistence |
 | `getCaretCoordinates` / `analyzePaste` | `promptbox` | Caret pixel coordinates, paste classification, and token/trigger utilities |
 
 ---
