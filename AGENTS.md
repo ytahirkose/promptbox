@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.1.0`), a zero-dependency headless AI prompt composer (`~10 KB` min+gzip core, `~16 KB` min+gzip with React 18/19 bindings).
+This repository implements **`promptbox`** (`v1.2.0`), a zero-dependency headless AI prompt composer (`~13 KB` min+gzip core, `~20 KB` min+gzip with React 18/19 bindings).
 
 ## When to Use `promptbox`
 

@@ -724,3 +724,86 @@ export function reconcileTextChange(
     cursor: getCursorFromTextOffset(normalized, clampedSel),
   };
 }
+
+/**
+ * Reconcile an external change expressed in **serialized** text space (e.g. a
+ * controlled `value` prop) against an existing token stream.
+ *
+ * Computes the common serialized prefix/suffix and only rewrites the changed
+ * middle region: atomic chips fully outside the edited range are preserved,
+ * chips the edit touches degrade to their literal serialized text, and the
+ * inserted text becomes a plain `TextToken`. The returned cursor sits at the end
+ * of the inserted region.
+ */
+export function reconcileSerializedChange(
+  prevTokens: readonly PromptToken[],
+  nextSerializedText: string,
+): { tokens: PromptToken[]; cursor: TokenCursor } {
+  const prevSerialized = serializeTokens(prevTokens);
+  if (prevSerialized === nextSerializedText) {
+    const tokens = [...prevTokens];
+    return { tokens, cursor: { tokenIndex: tokens.length, offset: 0 } };
+  }
+
+  const minLen = Math.min(prevSerialized.length, nextSerializedText.length);
+  let prefixLen = 0;
+  while (
+    prefixLen < minLen &&
+    prevSerialized.charCodeAt(prefixLen) === nextSerializedText.charCodeAt(prefixLen)
+  ) {
+    prefixLen++;
+  }
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    prevSerialized.charCodeAt(prevSerialized.length - 1 - suffixLen) ===
+      nextSerializedText.charCodeAt(nextSerializedText.length - 1 - suffixLen)
+  ) {
+    suffixLen++;
+  }
+
+  const editStart = prefixLen;
+  const editEnd = prevSerialized.length - suffixLen;
+  const inserted = nextSerializedText.slice(
+    prefixLen,
+    nextSerializedText.length - suffixLen,
+  );
+
+  const before: PromptToken[] = [];
+  const after: PromptToken[] = [];
+  let pos = 0;
+  for (const token of prevTokens) {
+    const serialized = getTokenSerializedText(token);
+    const start = pos;
+    const end = start + serialized.length;
+    pos = end;
+
+    const strictlyInside = start < editStart && editStart < end;
+    if (end <= editStart && !strictlyInside) {
+      before.push(token);
+      continue;
+    }
+    if (start >= editEnd && !(start < editStart)) {
+      after.push(token);
+      continue;
+    }
+
+    // Token overlaps the edited range: keep its untouched literal slices.
+    const keepBefore = editStart > start ? serialized.slice(0, editStart - start) : "";
+    const keepAfter = editEnd < end ? serialized.slice(Math.max(0, editEnd - start)) : "";
+    if (token.kind === "text") {
+      if (keepBefore) before.push({ ...token, text: keepBefore });
+      if (keepAfter) after.push(createTextToken(keepAfter));
+    } else {
+      if (keepBefore) before.push(createTextToken(keepBefore));
+      if (keepAfter) after.push(createTextToken(keepAfter));
+    }
+  }
+
+  const head = normalizeTokens(
+    inserted.length > 0 ? [...before, createTextToken(inserted)] : before,
+  );
+  const tokens = normalizeTokens([...head, ...after]);
+  const cursorOffset = getDisplayText(head).length;
+  return { tokens, cursor: getCursorFromTextOffset(tokens, cursorOffset) };
+}

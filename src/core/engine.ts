@@ -6,6 +6,7 @@ import type {
   PromptAttachment,
   PromptBoxOptions,
   PromptEngineState,
+  PromptSubmitFailure,
   PromptSubmitPayload,
   PromptToken,
   TokenCursor,
@@ -13,6 +14,7 @@ import type {
   TriggerItem,
   TriggerMatch,
 } from "../types.js";
+import { deserializeDraft, type SerializedPromptDraft } from "./draft.js";
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
@@ -38,6 +40,7 @@ import {
   isCursorAfterAtomicToken,
   isCursorBeforeAtomicToken,
   normalizeTokens,
+  reconcileSerializedChange,
   reconcileTextChange,
   removeToken,
   serializeTokens,
@@ -48,6 +51,80 @@ interface EditorSnapshot {
   tokens: PromptToken[];
   cursor: TokenCursor;
   pasteAttachments: PasteAttachment[];
+  /** Ids of all attachments (files and pastes) in their original order. */
+  attachmentOrder: string[];
+}
+
+/**
+ * Merge the current file attachments with snapshot paste attachments while
+ * preserving the original interleaved order recorded in the snapshot.
+ */
+function mergeAttachmentsForSnapshot(
+  current: readonly PromptAttachment[],
+  snap: EditorSnapshot,
+): PromptAttachment[] {
+  const files = current.filter(isFileAttachment);
+  const filesById = new Map(files.map((f) => [f.id, f]));
+  const pastesById = new Map(snap.pasteAttachments.map((p) => [p.id, p]));
+  const result: PromptAttachment[] = [];
+  const used = new Set<string>();
+  for (const id of snap.attachmentOrder) {
+    if (used.has(id)) continue;
+    const paste = pastesById.get(id);
+    if (paste) {
+      result.push({ ...paste });
+      used.add(id);
+      continue;
+    }
+    const file = filesById.get(id);
+    if (file) {
+      result.push(file);
+      used.add(id);
+    }
+  }
+  // Pastes missing from the order list (defensive) and files added after the snapshot.
+  for (const paste of snap.pasteAttachments) {
+    if (!used.has(paste.id)) {
+      result.push({ ...paste });
+      used.add(paste.id);
+    }
+  }
+  for (const file of files) {
+    if (!used.has(file.id)) {
+      result.push(file);
+      used.add(file.id);
+    }
+  }
+  return result;
+}
+
+function areStringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areRecordsShallowEqual(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
@@ -74,7 +151,10 @@ function areTriggerItemsEquivalent(
       ia.value !== ib.value ||
       ia.description !== ib.description ||
       ia.kind !== ib.kind ||
-      ia.icon !== ib.icon
+      ia.icon !== ib.icon ||
+      !areStringArraysEqual(ia.keywords, ib.keywords) ||
+      !areRecordsShallowEqual(ia.meta, ib.meta) ||
+      !areRecordsShallowEqual(ia.data, ib.data)
     ) {
       return false;
     }
@@ -179,6 +259,7 @@ function cloneEditorSnapshot(snap: EditorSnapshot): EditorSnapshot {
     tokens: cloneTokens(snap.tokens),
     cursor: { ...snap.cursor },
     pasteAttachments: snap.pasteAttachments.map((p) => ({ ...p })),
+    attachmentOrder: [...snap.attachmentOrder],
   };
 }
 
@@ -197,8 +278,11 @@ export class PromptEngine {
   private triggerLoading = false;
   private activeItemIndex = 0;
   private suppressedTriggerKey: string | null = null;
-  private isSubmitting = false;
+  private pendingSubmits = 0;
   private abortedWhileActive = false;
+  private previewsRevoked = false;
+  /** Monotonic counter bumped whenever tokens or attachments change. */
+  private editVersion = 0;
 
   private readonly undoStack: UndoStack<EditorSnapshot>;
   private readonly promptHistory: PromptHistory;
@@ -279,9 +363,10 @@ export class PromptEngine {
         nextOptions.value !== currentSerialized &&
         nextOptions.value !== currentDisplay
       ) {
-        this.tokens =
-          nextOptions.value.length > 0 ? [createTextToken(nextOptions.value)] : [];
-        this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
+        // Diff in serialized space so chips outside the changed region survive.
+        const reconciled = reconcileSerializedChange(this.tokens, nextOptions.value);
+        this.tokens = reconciled.tokens;
+        this.cursor = reconciled.cursor;
         needsEvaluate = true;
         needsCommit = true;
       }
@@ -290,13 +375,9 @@ export class PromptEngine {
     const nextDisabled = Boolean(this.options.disabled);
     const nextReadOnly = Boolean(this.options.readOnly);
     if (nextDisabled !== prevDisabled || nextReadOnly !== prevReadOnly) {
-      if (nextDisabled && this.activeTrigger) {
-        this.abortSearch();
-        this.activeTrigger = null;
-        this.triggerItems = [];
-        this.triggerLoading = false;
-        this.activeItemIndex = 0;
-      }
+      // Read-only/disabled composers never show the (unusable) trigger popover;
+      // re-enabling re-detects a trigger at the caret.
+      needsEvaluate = true;
       needsCommit = true;
     }
 
@@ -708,18 +789,11 @@ export class PromptEngine {
   /** Undo the most recent edit, restoring deleted chips or collapsed pastes. */
   undo(): boolean {
     if (this.options.disabled || this.options.readOnly) return false;
-    const prev = this.undoStack.undo({
-      tokens: cloneTokens(this.tokens),
-      cursor: { ...this.cursor },
-      pasteAttachments: this.attachments
-        .filter(isPasteAttachment)
-        .map((p) => ({ ...p })),
-    });
+    const prev = this.undoStack.undo(this.captureEditorSnapshot());
     if (!prev) return false;
     this.tokens = cloneTokens(prev.tokens);
     this.cursor = { ...prev.cursor };
-    const files = this.attachments.filter(isFileAttachment);
-    this.attachments = [...files, ...prev.pasteAttachments.map((p) => ({ ...p }))];
+    this.attachments = mergeAttachmentsForSnapshot(this.attachments, prev);
     this.evaluateTrigger();
     this.commit(true);
     return true;
@@ -728,18 +802,11 @@ export class PromptEngine {
   /** Redo a previously undone edit. */
   redo(): boolean {
     if (this.options.disabled || this.options.readOnly) return false;
-    const next = this.undoStack.redo({
-      tokens: cloneTokens(this.tokens),
-      cursor: { ...this.cursor },
-      pasteAttachments: this.attachments
-        .filter(isPasteAttachment)
-        .map((p) => ({ ...p })),
-    });
+    const next = this.undoStack.redo(this.captureEditorSnapshot());
     if (!next) return false;
     this.tokens = cloneTokens(next.tokens);
     this.cursor = { ...next.cursor };
-    const files = this.attachments.filter(isFileAttachment);
-    this.attachments = [...files, ...next.pasteAttachments.map((p) => ({ ...p }))];
+    this.attachments = mergeAttachmentsForSnapshot(this.attachments, next);
     this.evaluateTrigger();
     this.commit(true);
     return true;
@@ -827,11 +894,19 @@ export class PromptEngine {
    * Guards against double submits while an async `onSubmit` is pending (unless
    * `allowConcurrentSubmit` is `true`). If `onSubmit` throws or returns/resolves
    * to `false` (unless `clearOnSubmit === "always"`), the exact pre-submit tokens,
-   * attachments, and undo stack are restored.
+   * attachments, and undo stack are restored — **unless** the user already edited
+   * the composer while an async submit was pending, in which case the new input is
+   * kept and the failed payload is reported via `onSubmitError` (and stays
+   * reachable via `ArrowUp` prompt history).
+   *
+   * Errors thrown/rejected by `onSubmit` are reported to `onSubmitError`, or logged
+   * with `console.error` when no handler is provided; they are never rethrown.
+   * `blob:` preview URLs of submitted attachments are revoked once `onSubmit`
+   * settles successfully (opt out with `revokePreviewUrlsOnSubmit: false`).
    */
   submit(): PromptSubmitPayload | null {
     if (this.options.disabled) return null;
-    if (this.isSubmitting && !this.options.allowConcurrentSubmit) {
+    if (this.pendingSubmits > 0 && !this.options.allowConcurrentSubmit) {
       return null;
     }
 
@@ -873,6 +948,25 @@ export class PromptEngine {
       this.evaluateTrigger(true);
     };
 
+    const revokeSubmittedPreviews = () => {
+      if (!shouldClear || this.options.revokePreviewUrlsOnSubmit === false) return;
+      for (const att of savedAttachments) {
+        // Never revoke a preview that is still displayed in the composer.
+        if (!this.attachments.includes(att)) {
+          revokeAttachmentPreviewUrl(att);
+        }
+      }
+    };
+
+    const reportFailure = (failure: PromptSubmitFailure) => {
+      const handler = this.options.onSubmitError;
+      if (handler) {
+        handler(failure);
+      } else if (failure.reason === "error" && typeof console !== "undefined") {
+        console.error("[promptbox] onSubmit failed:", failure.error);
+      }
+    };
+
     if (shouldClear) {
       this.tokens = [];
       this.cursor = { tokenIndex: 0, offset: 0 };
@@ -885,44 +979,57 @@ export class PromptEngine {
     let result: unknown;
     try {
       result = this.options.onSubmit?.(payload);
-    } catch {
-      if (shouldClear && !forceClear) {
+    } catch (error) {
+      const restored = shouldClear && !forceClear;
+      if (restored) {
         restorePreSubmit();
       }
-      this.isSubmitting = false;
       this.commit(forceClear);
+      reportFailure({ reason: "error", error, payload, restored });
       return null;
     }
 
     if (isPromiseLike(result)) {
-      this.isSubmitting = true;
+      this.pendingSubmits++;
       recordHistory();
       this.commit(shouldClear);
+      const clearedVersion = this.editVersion;
+
+      const settleFailure = (reason: PromptSubmitFailure["reason"], error: unknown) => {
+        this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
+        let restored = false;
+        if (shouldClear && !forceClear) {
+          const untouched =
+            this.editVersion === clearedVersion ||
+            (this.tokens.length === 0 && this.attachments.length === 0);
+          if (untouched) {
+            restorePreSubmit();
+            restored = true;
+            this.commit(true);
+          } else {
+            // The user typed while the submit was pending: keep their new input.
+            // The failed prompt stays in history so ArrowUp can recover it.
+            this.commit(false);
+          }
+        } else {
+          this.promptHistory.restoreState(savedHistory);
+          this.commit(false);
+        }
+        reportFailure({ reason, error, payload, restored });
+      };
 
       result.then(
         (resolved) => {
-          this.isSubmitting = false;
           if (resolved === false) {
-            if (shouldClear && !forceClear) {
-              restorePreSubmit();
-              this.commit(true);
-            } else {
-              this.promptHistory.restoreState(savedHistory);
-              this.commit(false);
-            }
-          } else {
-            this.commit(false);
+            settleFailure("cancelled", undefined);
+            return;
           }
+          this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
+          revokeSubmittedPreviews();
+          this.commit(false);
         },
-        () => {
-          this.isSubmitting = false;
-          if (shouldClear && !forceClear) {
-            restorePreSubmit();
-            this.commit(true);
-          } else {
-            this.promptHistory.restoreState(savedHistory);
-            this.commit(false);
-          }
+        (error: unknown) => {
+          settleFailure("error", error);
         },
       );
 
@@ -930,19 +1037,68 @@ export class PromptEngine {
     }
 
     if (result === false) {
-      if (shouldClear && !forceClear) {
+      const restored = shouldClear && !forceClear;
+      if (restored) {
         restorePreSubmit();
         this.commit(false);
       } else {
         this.promptHistory.restoreState(savedHistory);
         this.commit(shouldClear);
       }
+      reportFailure({ reason: "cancelled", error: undefined, payload, restored });
       return null;
     }
 
     recordHistory();
+    revokeSubmittedPreviews();
     this.commit(shouldClear);
     return payload;
+  }
+
+  /**
+   * Replace the editor content with structured tokens (e.g. a restored draft).
+   * File attachments are kept; tray paste attachments are replaced when
+   * `options.pasteAttachments` is provided. The change is undoable and fires `onChange`.
+   */
+  setTokens(
+    tokens: readonly PromptToken[],
+    options?: { pasteAttachments?: readonly PasteAttachment[]; cursorOffset?: number },
+  ): void {
+    this.pushUndoSnapshot();
+    this.tokens = normalizeTokens(cloneTokens(tokens));
+    if (options?.pasteAttachments) {
+      const pastes = options.pasteAttachments.map((p) => ({ ...p }));
+      this.attachments = [...this.attachments.filter(isFileAttachment), ...pastes];
+    }
+    const total = getDisplayText(this.tokens).length;
+    this.cursor =
+      options?.cursorOffset !== undefined
+        ? getCursorFromTextOffset(
+            this.tokens,
+            Math.max(0, Math.min(options.cursorOffset, total)),
+          )
+        : { tokenIndex: this.tokens.length, offset: 0 };
+    this.suppressedTriggerKey = null;
+    this.promptHistory.resetNavigation();
+    this.evaluateTrigger(true);
+    this.commit(true);
+  }
+
+  /**
+   * Restore a persisted draft (a `SerializedPromptDraft` or its JSON string, e.g.
+   * from `createStorageDraftAdapter(...).load()`). Returns `false` when the draft
+   * is missing or invalid. Tray paste attachments in the draft replace current ones.
+   */
+  loadDraft(draft: SerializedPromptDraft | string | null | undefined): boolean {
+    const parsed =
+      typeof draft === "string" ? deserializeDraft(draft) : (draft ?? null);
+    if (!parsed || !Array.isArray(parsed.tokens)) return false;
+    this.setTokens(parsed.tokens, {
+      pasteAttachments: Array.isArray(parsed.pasteAttachments)
+        ? parsed.pasteAttachments
+        : [],
+    });
+    return true;
   }
 
   /** Abort in-flight async trigger searches without clearing React listeners. */
@@ -952,12 +1108,39 @@ export class PromptEngine {
     this.triggerLoading = false;
   }
 
-  /** Resume an aborted async search after `<StrictMode>` remount if needed. */
+  /**
+   * Resume after `destroy()` / `<StrictMode>` or `<Activity>` remount: restarts an
+   * aborted async search and recreates `blob:` previews revoked by `destroy()`.
+   */
   resume(): void {
-    if (!this.abortedWhileActive) return;
-    this.abortedWhileActive = false;
-    if (this.activeTrigger) {
-      this.evaluateTrigger(true);
+    let changed = false;
+    if (this.previewsRevoked) {
+      this.previewsRevoked = false;
+      const canCreate =
+        typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
+      if (canCreate) {
+        this.attachments = this.attachments.map((att) => {
+          if (
+            isFileAttachment(att) &&
+            att.file &&
+            att.previewUrl &&
+            att.previewUrl.startsWith("blob:")
+          ) {
+            changed = true;
+            return { ...att, previewUrl: URL.createObjectURL(att.file) };
+          }
+          return att;
+        });
+      }
+    }
+    if (this.abortedWhileActive) {
+      this.abortedWhileActive = false;
+      if (this.activeTrigger) {
+        this.evaluateTrigger(true);
+        changed = true;
+      }
+    }
+    if (changed) {
       this.commit();
     }
   }
@@ -968,6 +1151,9 @@ export class PromptEngine {
     for (const att of this.attachments) {
       revokeAttachmentPreviewUrl(att);
     }
+    this.previewsRevoked = this.attachments.some(
+      (att) => isFileAttachment(att) && Boolean(att.previewUrl),
+    );
   }
 
   /** Alias for `destroy()` matching standard disposable conventions. */
@@ -978,7 +1164,12 @@ export class PromptEngine {
   private detectTriggerInTextTokens(
     triggers: readonly NonNullable<PromptBoxOptions["triggers"]>[number][],
   ): TriggerMatch | null {
-    if (this.options.disabled || triggers.length === 0 || this.tokens.length === 0) {
+    if (
+      this.options.disabled ||
+      this.options.readOnly ||
+      triggers.length === 0 ||
+      this.tokens.length === 0
+    ) {
       return null;
     }
 
@@ -1028,14 +1219,19 @@ export class PromptEngine {
     };
   }
 
-  private pushUndoSnapshot(): void {
-    this.undoStack.push({
+  private captureEditorSnapshot(): EditorSnapshot {
+    return {
       tokens: cloneTokens(this.tokens),
       cursor: { ...this.cursor },
       pasteAttachments: this.attachments
         .filter(isPasteAttachment)
         .map((p) => ({ ...p })),
-    });
+      attachmentOrder: this.attachments.map((a) => a.id),
+    };
+  }
+
+  private pushUndoSnapshot(): void {
+    this.undoStack.push(this.captureEditorSnapshot());
   }
 
   private abortSearch(): void {
@@ -1142,7 +1338,7 @@ export class PromptEngine {
       serializedText,
       cursorOffset,
       isEmpty: this.tokens.length === 0 && this.attachments.length === 0,
-      isSubmitting: this.isSubmitting,
+      isSubmitting: this.pendingSubmits > 0,
       disabled: Boolean(this.options.disabled),
       readOnly: Boolean(this.options.readOnly),
       activeTrigger: this.activeTrigger,
@@ -1158,6 +1354,12 @@ export class PromptEngine {
 
   private commit(notifyChange = false): void {
     const nextSnapshot = this.buildSnapshot();
+    if (
+      nextSnapshot.tokens !== this.snapshot.tokens ||
+      nextSnapshot.attachments !== this.snapshot.attachments
+    ) {
+      this.editVersion++;
+    }
     const changed = !areSnapshotsEqual(this.snapshot, nextSnapshot);
     if (!changed && !notifyChange) {
       return;

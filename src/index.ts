@@ -14,6 +14,8 @@ export {
   type DraftAdapter,
   type DraftInput,
   type DraftStorageLike,
+  type DraftSerializeOptions,
+  type StorageDraftAdapterOptions,
   type SerializedPromptDraft,
 } from "./core/draft.js";
 export { PromptEngine, createPromptEngine } from "./core/engine.js";
@@ -59,6 +61,7 @@ export {
   isCursorAfterAtomicToken,
   isCursorBeforeAtomicToken,
   normalizeTokens,
+  reconcileSerializedChange,
   reconcileTextChange,
   removeToken,
   serializeTokens,
@@ -81,6 +84,7 @@ export type {
   PromptAttachment,
   PromptBoxOptions,
   PromptEngineState,
+  PromptSubmitFailure,
   PromptSubmitPayload,
   PromptToken,
   RejectedFile,

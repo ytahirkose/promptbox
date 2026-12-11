@@ -1,4 +1,4 @@
-import { StrictMode, createRef, useState } from "react";
+import { Activity, StrictMode, createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -31,6 +31,7 @@ import {
   getDisplayText,
   insertText,
   insertToken,
+  reconcileSerializedChange,
   reconcileTextChange,
   removeToken,
   serializeDraft,
@@ -45,6 +46,7 @@ import type {
   DraftStorageLike,
   MentionToken,
   PasteToken,
+  PromptSubmitFailure,
   PromptSubmitPayload,
   RejectedFile,
   SerializedPromptDraft,
@@ -60,6 +62,31 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const CHIP_RECT = {
+  top: 40,
+  left: 80,
+  bottom: 60,
+  right: 160,
+  width: 80,
+  height: 20,
+  x: 80,
+  y: 40,
+  toJSON: () => ({}),
+};
+
+/**
+ * HighlightOverlay chips are `pointer-events: none`; clicks reach the textarea and
+ * are hit-tested against chip rects. Simulate that by mocking the chip rect and
+ * clicking the textarea at a point inside it.
+ */
+function clickChip(chip: HTMLElement): void {
+  vi.spyOn(chip, "getBoundingClientRect").mockReturnValue(CHIP_RECT as DOMRect);
+  const root = chip.closest("[data-highlight-overlay]")?.parentElement;
+  const textarea = root?.querySelector("textarea") as HTMLTextAreaElement;
+  fireEvent.mouseDown(textarea, { clientX: 100, clientY: 50 });
+  fireEvent.click(textarea, { clientX: 100, clientY: 50 });
+}
 
 const FILE_ITEMS: TriggerItem[] = [
   { id: "1", label: "app.ts", value: "src/app.ts", description: "Entry file" },
@@ -575,6 +602,7 @@ describe("core/history & engine", () => {
   });
 
   it("guards double submit while async onSubmit is pending and restores tokens/attachments/undo on failure or false", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     let rejectPromise!: (err: Error) => void;
     let resolveFalse!: (val: boolean) => void;
     let callCount = 0;
@@ -644,6 +672,10 @@ describe("core/history & engine", () => {
     throwingEngine.insertText("Important prompt");
     expect(throwingEngine.submit()).toBeNull();
     expect(throwingEngine.getSnapshot().displayText).toBe("Important prompt");
+
+    // Errors are surfaced (console.error without an onSubmitError handler), never swallowed
+    expect(consoleError).toHaveBeenCalledTimes(2);
+    consoleError.mockRestore();
   });
 
   it("supports clearOnSubmit: false and clearOnSubmit: 'always'", async () => {
@@ -1317,34 +1349,34 @@ describe("react/PromptBox", () => {
 
     const tokenSpan = overlay.querySelector('[data-promptbox-token-id]') as HTMLElement;
     expect(tokenSpan.tagName).toBe("SPAN");
-    expect(tokenSpan.style.pointerEvents).toBe("auto");
-    expect(tokenSpan.style.cursor).toBe("pointer");
+    // Chips never intercept the pointer (text selection/caret placement stay intact)
+    expect(tokenSpan.style.pointerEvents).toBe("none");
     expect(tokenSpan.textContent).toBe("@engine.ts");
+    // No focusable/interactive content inside the aria-hidden overlay
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(overlay.querySelector("button, a, [tabindex]")).toBeNull();
 
-    vi.spyOn(tokenSpan, "getBoundingClientRect").mockReturnValue({
-      top: 40,
-      left: 80,
-      bottom: 60,
-      right: 160,
-      width: 80,
-      height: 20,
-      x: 80,
-      y: 40,
-      toJSON: () => ({}),
-    });
+    vi.spyOn(tokenSpan, "getBoundingClientRect").mockReturnValue(CHIP_RECT as DOMRect);
 
-    // Hover & unhover
-    fireEvent.mouseEnter(tokenSpan);
+    // Hover & unhover are hit-tested from pointer events on the textarea
+    fireEvent.mouseMove(input, { clientX: 100, clientY: 50 });
     expect(onRootHover).toHaveBeenCalledTimes(1);
     expect(onRootHover.mock.calls[0]?.[0]?.kind).toBe("mention");
     expect(onOverlayHover).toHaveBeenCalledTimes(1);
+    expect(input.style.cursor).toBe("pointer");
 
-    fireEvent.mouseLeave(tokenSpan);
+    fireEvent.mouseMove(input, { clientX: 5, clientY: 5 });
     expect(onRootHover).toHaveBeenLastCalledWith(null, expect.anything());
     expect(onOverlayHover).toHaveBeenLastCalledWith(null, expect.anything());
+    expect(input.style.cursor).toBe("");
+
+    // A drag (text selection) across the chip does not open the preview
+    fireEvent.mouseDown(input, { clientX: 20, clientY: 50 });
+    fireEvent.click(input, { clientX: 100, clientY: 50 });
+    expect(onRootClick).not.toHaveBeenCalled();
 
     // Click opens default TokenPreview card with trigger badge, label, and token.data snippet
-    fireEvent.click(tokenSpan);
+    clickChip(tokenSpan);
     expect(onRootClick).toHaveBeenCalledTimes(1);
     expect(onOverlayClick).toHaveBeenCalledTimes(1);
 
@@ -1404,7 +1436,7 @@ describe("react/PromptBox", () => {
     const chip = overlay.querySelector('[data-promptbox-token-id="tok_seed_1"]') as HTMLElement;
     expect(chip).not.toBeNull();
 
-    fireEvent.click(chip);
+    clickChip(chip);
     const customPreview = screen.getByTestId("custom-preview");
     expect(customPreview.textContent).toContain("Custom: src/react/PromptBox.tsx");
 
@@ -1413,13 +1445,13 @@ describe("react/PromptBox", () => {
     expect(screen.queryByTestId("custom-preview")).toBeNull();
 
     // Re-open and test helpers.close()
-    fireEvent.click(chip);
+    clickChip(chip);
     expect(screen.getByTestId("custom-preview")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss Custom" }));
     expect(screen.queryByTestId("custom-preview")).toBeNull();
 
     // Re-open and test helpers.remove()
-    fireEvent.click(chip);
+    clickChip(chip);
     fireEvent.click(screen.getByRole("button", { name: "Delete Custom" }));
     expect(screen.queryByTestId("custom-preview")).toBeNull();
     expect(input.value).toBe("Inspect  please");
@@ -1506,7 +1538,7 @@ describe("react/PromptBox", () => {
     const chipA = overlay.querySelector('[data-promptbox-token-id="tok_a"]') as HTMLElement;
     expect(chipA).not.toBeNull();
 
-    fireEvent.click(chipA);
+    clickChip(chipA);
     expect(screen.getByRole("dialog", { name: /Inspect @alpha\.ts/i })).toBeTruthy();
 
     // Removing a different token leaves the inspected token preview open
@@ -1535,7 +1567,7 @@ describe("react/PromptBox", () => {
     const chipC = overlay.querySelector('[data-promptbox-token-id="tok_c"]') as HTMLElement;
     expect(chipC).not.toBeNull();
 
-    fireEvent.click(chipC);
+    clickChip(chipC);
     expect(screen.getByRole("dialog", { name: /Inspect @gamma\.ts/i })).toBeTruthy();
 
     act(() => {
@@ -1867,6 +1899,466 @@ describe("react/PromptBox", () => {
     } finally {
       cleanup();
       iframe.remove();
+    }
+  });
+});
+
+describe("audit regressions (unreleased)", () => {
+  const mention = (value: string, label: string): Omit<MentionToken, "id"> => ({
+    kind: "mention",
+    trigger: "@",
+    value,
+    label,
+  });
+
+  it("getCaretCoordinates measures inside the textarea's own document/window (iframes)", () => {
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    try {
+      const iframeDoc = iframe.contentDocument!;
+      const iframeWin = iframe.contentWindow!;
+      const textarea = iframeDoc.createElement("textarea");
+      textarea.value = "Hello @app";
+      iframeDoc.body.appendChild(textarea);
+
+      const iframeGCS = vi.spyOn(iframeWin, "getComputedStyle");
+      const mainGCS = vi.spyOn(window, "getComputedStyle");
+      const iframeAppend = vi.spyOn(iframeDoc.body, "appendChild");
+      const mainAppend = vi.spyOn(document.body, "appendChild");
+
+      const coords = getCaretCoordinates(textarea, 6);
+      expect(Number.isFinite(coords.top)).toBe(true);
+      expect(iframeGCS).toHaveBeenCalled();
+      expect(mainGCS).not.toHaveBeenCalled();
+      expect(iframeAppend).toHaveBeenCalled();
+      expect(mainAppend).not.toHaveBeenCalled();
+      // Mirror is cleaned up
+      expect(iframeDoc.body.children).toHaveLength(1);
+    } finally {
+      iframe.remove();
+    }
+  });
+
+  it("keeps input typed while an async submit was pending when it later fails", async () => {
+    const failures: PromptSubmitFailure[] = [];
+    let reject!: (err: Error) => void;
+    const engine = createPromptEngine({
+      onSubmit: () =>
+        new Promise<void>((_, rej) => {
+          reject = rej;
+        }),
+      onSubmitError: (f) => failures.push(f),
+    });
+    engine.insertText("first prompt");
+    engine.submit();
+    expect(engine.getSnapshot().isEmpty).toBe(true);
+
+    // User keeps typing while the request is in flight
+    engine.insertText("second prompt");
+    reject(new Error("network"));
+    await waitFor(() => expect(engine.getSnapshot().isSubmitting).toBe(false));
+
+    expect(engine.getSnapshot().displayText).toBe("second prompt");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.reason).toBe("error");
+    expect(failures[0]?.restored).toBe(false);
+    expect(failures[0]?.payload.text).toBe("first prompt");
+    // The failed prompt stays recoverable from history
+    engine.clear();
+    expect(engine.historyUp()).toBe(true);
+    expect(engine.getSnapshot().displayText).toBe("first prompt");
+  });
+
+  it("restores the failed prompt when the user did not edit (or emptied the box again)", async () => {
+    const failures: PromptSubmitFailure[] = [];
+    let resolve!: (v: boolean) => void;
+    const engine = createPromptEngine({
+      onSubmit: () =>
+        new Promise<boolean>((res) => {
+          resolve = res;
+        }),
+      onSubmitError: (f) => failures.push(f),
+    });
+    engine.insertText("draft");
+    engine.submit();
+    engine.insertText("x");
+    engine.deleteBackward(); // typed and erased: composer is empty again
+    resolve(false);
+    await waitFor(() => expect(engine.getSnapshot().isSubmitting).toBe(false));
+    expect(engine.getSnapshot().displayText).toBe("draft");
+    expect(failures[0]).toMatchObject({ reason: "cancelled", restored: true });
+  });
+
+  it("surfaces sync onSubmit errors via onSubmitError (no console noise) and never rethrows", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onSubmitError = vi.fn<(f: PromptSubmitFailure) => void>();
+    const boom = new Error("boom");
+    const engine = createPromptEngine({
+      onSubmit: () => {
+        throw boom;
+      },
+      onSubmitError,
+    });
+    engine.insertText("hello");
+    expect(() => engine.submit()).not.toThrow();
+    expect(engine.getSnapshot().displayText).toBe("hello");
+    expect(onSubmitError).toHaveBeenCalledTimes(1);
+    expect(onSubmitError.mock.calls[0]?.[0]).toMatchObject({
+      reason: "error",
+      error: boom,
+      restored: true,
+    });
+    expect(consoleError).not.toHaveBeenCalled();
+
+    // Sync `false` reports a cancellation, still without console noise
+    const cancelled = vi.fn();
+    const e2 = createPromptEngine({ onSubmit: () => false, onSubmitError: cancelled });
+    e2.insertText("nope");
+    expect(e2.submit()).toBeNull();
+    expect(cancelled.mock.calls[0]?.[0]).toMatchObject({ reason: "cancelled", restored: true });
+  });
+
+  it("revokes submitted blob previews only after onSubmit succeeds", async () => {
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:new"), revokeObjectURL });
+    const file = { id: "f1", name: "a.png", type: "image/png", size: 1, previewUrl: "blob:a" };
+
+    const syncEngine = createPromptEngine({ onSubmit: () => {} });
+    syncEngine.addAttachments([file]);
+    syncEngine.submit();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:a");
+
+    revokeObjectURL.mockClear();
+    let resolve!: (v: unknown) => void;
+    const asyncEngine = createPromptEngine({
+      onSubmit: () =>
+        new Promise((res) => {
+          resolve = res;
+        }),
+    });
+    asyncEngine.addAttachments([{ ...file, previewUrl: "blob:b" }]);
+    asyncEngine.submit();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    resolve(undefined);
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:b"));
+
+    // Failure restores the attachment with its preview intact
+    revokeObjectURL.mockClear();
+    const failing = createPromptEngine({ onSubmit: () => false });
+    failing.addAttachments([{ ...file, previewUrl: "blob:c" }]);
+    failing.submit();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(failing.getSnapshot().attachments).toHaveLength(1);
+
+    // Opt-out
+    const optOut = createPromptEngine({ onSubmit: () => {}, revokePreviewUrlsOnSubmit: false });
+    optOut.addAttachments([{ ...file, previewUrl: "blob:d" }]);
+    optOut.submit();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("recreates blob previews on resume() after destroy() (StrictMode/Activity remount)", () => {
+    let n = 0;
+    const createObjectURL = vi.fn(() => `blob:gen-${++n}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+
+    const engine = createPromptEngine();
+    const realFile = new File(["x"], "pic.png", { type: "image/png" });
+    engine.addAttachments([
+      { id: "f1", name: "pic.png", type: "image/png", size: 1, file: realFile, previewUrl: "blob:orig" },
+    ]);
+    engine.destroy();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:orig");
+    engine.resume();
+    const att = engine.getSnapshot().attachments[0] as { previewUrl?: string };
+    expect(att.previewUrl).toBe("blob:gen-1");
+    expect(createObjectURL).toHaveBeenCalledWith(realFile);
+  });
+
+  it("keeps working attachment previews across a React <Activity> hide/show cycle", () => {
+    let n = 0;
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => `blob:gen-${++n}`),
+      revokeObjectURL: vi.fn(),
+    });
+    const engineRef: { current: ReturnType<typeof createPromptEngine> | null } = { current: null };
+    function Composer() {
+      return (
+        <PromptBox>
+          {(ctx) => {
+            engineRef.current = ctx.engine;
+            return (
+              <>
+                <PromptBox.Input aria-label="Activity Input" />
+                <PromptBox.Attachments />
+              </>
+            );
+          }}
+        </PromptBox>
+      );
+    }
+    const { rerender, container } = render(
+      <Activity mode="visible">
+        <Composer />
+      </Activity>,
+    );
+    const realFile = new File(["x"], "pic.png", { type: "image/png" });
+    act(() => {
+      engineRef.current!.addAttachments([
+        { id: "f1", name: "pic.png", type: "image/png", size: 1, file: realFile, previewUrl: "blob:orig" },
+      ]);
+    });
+    rerender(
+      <Activity mode="hidden">
+        <Composer />
+      </Activity>,
+    );
+    rerender(
+      <Activity mode="visible">
+        <Composer />
+      </Activity>,
+    );
+    const img = container.querySelector("img[data-attachment-preview]") as HTMLImageElement;
+    expect(img.getAttribute("src")).toMatch(/^blob:gen-/);
+  });
+
+  it("Enter with an open trigger but no selectable items dismisses instead of submitting the raw @query", async () => {
+    const onSubmit = vi.fn();
+    let resolveSearch!: (items: TriggerItem[]) => void;
+    render(
+      <PromptBox
+        onSubmit={onSubmit}
+        triggers={[
+          { char: "@", items: FILE_ITEMS },
+          {
+            char: "#",
+            items: () =>
+              new Promise<TriggerItem[]>((res) => {
+                resolveSearch = res;
+              }),
+          },
+        ]}
+      >
+        <PromptBox.Input aria-label="Empty Trigger Input" />
+        <PromptBox.Popover />
+      </PromptBox>,
+    );
+    const input = screen.getByLabelText("Empty Trigger Input") as HTMLTextAreaElement;
+
+    // No matches
+    fireEvent.change(input, { target: { value: "ask @zzzzqq", selectionStart: 11 } });
+    expect(screen.getByRole("listbox").textContent).toContain("No matches");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input.value).toBe("ask @zzzzqq");
+    // Second Enter submits normally
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    // Loading
+    fireEvent.change(input, { target: { value: "#ta", selectionStart: 3 } });
+    expect(screen.getByRole("listbox").getAttribute("data-loading")).toBe("true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveSearch([]);
+    });
+  });
+
+  it("reconciles a controlled value change without wiping untouched chips", () => {
+    const engine = createPromptEngine();
+    engine.insertText("Review ");
+    engine.insertToken(mention("src/app.ts", "app.ts"));
+    engine.insertText(" please");
+    expect(engine.getSnapshot().serializedText).toBe("Review @src/app.ts please");
+
+    engine.updateOptions({ value: "Review @src/app.ts please, thanks" });
+    const snap = engine.getSnapshot();
+    expect(snap.serializedText).toBe("Review @src/app.ts please, thanks");
+    expect(snap.tokens.some((t) => t.kind === "mention")).toBe(true);
+    expect(snap.displayText).toBe("Review @app.ts please, thanks");
+
+    // Touching the chip text itself degrades only that chip to literal text
+    const r = reconcileSerializedChange(snap.tokens, "Review @src/main.ts please, thanks");
+    expect(serializeTokens(r.tokens)).toBe("Review @src/main.ts please, thanks");
+    expect(r.tokens.every((t) => t.kind === "text")).toBe(true);
+
+    // Edits before a chip keep the chip
+    const r2 = reconcileSerializedChange(snap.tokens, "Pls review @src/app.ts please, thanks");
+    expect(r2.tokens.filter((t) => t.kind === "mention")).toHaveLength(1);
+    expect(serializeTokens(r2.tokens)).toBe("Pls review @src/app.ts please, thanks");
+  });
+
+  it("controlled <PromptBox value> keeps chips when the parent appends text", () => {
+    function Controlled() {
+      const [value, setValue] = useState("");
+      return (
+        <>
+          <PromptBox value={value} onChange={(text) => setValue(text)} triggers={DEFAULT_TRIGGERS}>
+            <PromptBox.Input aria-label="Ctl Input" />
+          </PromptBox>
+          <button type="button" onClick={() => setValue((v) => `${v}!`)}>
+            append
+          </button>
+        </>
+      );
+    }
+    render(<Controlled />);
+    const input = screen.getByLabelText("Ctl Input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "@app", selectionStart: 4 } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("@app.ts ");
+    fireEvent.click(screen.getByRole("button", { name: "append" }));
+    expect(input.value).toBe("@app.ts !");
+  });
+
+  it("loadDraft / setTokens restore persisted drafts; adapter supports excludePastes and maxAge", () => {
+    const store = new Map<string, string>();
+    const storage: DraftStorageLike = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+      removeItem: (k) => void store.delete(k),
+    };
+    const source = createPromptEngine({ pasteMode: "tray", collapsePasteLines: 3 });
+    source.insertText("Fix ");
+    source.insertToken(mention("src/app.ts", "app.ts"));
+    source.paste("a\nb\nc\nd");
+
+    const adapter = createStorageDraftAdapter("draft", storage);
+    expect(adapter.save(source.getSnapshot())).toBe(true);
+
+    const target = createPromptEngine();
+    expect(target.loadDraft(adapter.load())).toBe(true);
+    expect(target.getSnapshot().serializedText).toBe("Fix @src/app.ts");
+    expect(target.getSnapshot().attachments).toHaveLength(1);
+    expect(target.getSnapshot().canUndo).toBe(true);
+    expect(target.loadDraft("not json")).toBe(false);
+
+    const noPaste = createStorageDraftAdapter("draft2", storage, { excludePastes: true });
+    noPaste.save(source.getSnapshot());
+    expect(store.get("draft2")).not.toContain("a\\nb\\nc");
+    expect(noPaste.load()?.pasteAttachments).toHaveLength(0);
+
+    const expiring = createStorageDraftAdapter("draft3", storage, { maxAge: 1000 });
+    expiring.save(source.getSnapshot());
+    const raw = JSON.parse(store.get("draft3")!) as SerializedPromptDraft;
+    store.set("draft3", JSON.stringify({ ...raw, updatedAt: Date.now() - 5000 }));
+    expect(expiring.load()).toBeNull();
+    expect(store.has("draft3")).toBe(false);
+  });
+
+  it("re-flips/re-positions the popover on scroll and flips above when there is no room below", async () => {
+    const heightSpy = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(200);
+    render(
+      <PromptBox triggers={DEFAULT_TRIGGERS}>
+        <PromptBox.Input aria-label="Flip Input" />
+        <PromptBox.Popover portal />
+      </PromptBox>,
+    );
+    const input = screen.getByLabelText("Flip Input") as HTMLTextAreaElement;
+    const rectSpy = vi.spyOn(input, "getBoundingClientRect").mockReturnValue({
+      ...CHIP_RECT,
+      top: window.innerHeight - 50,
+      bottom: window.innerHeight - 30,
+    } as DOMRect);
+    input.focus();
+    fireEvent.change(input, { target: { value: "@", selectionStart: 1 } });
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.getAttribute("data-placement")).toBe("top");
+    expect(listbox.style.position).toBe("fixed");
+
+    // Scrolling an ancestor moves the textarea: popover re-measures (capture listener)
+    rectSpy.mockReturnValue({ ...CHIP_RECT, top: 10, bottom: 30 } as DOMRect);
+    act(() => {
+      document.body.dispatchEvent(new Event("scroll"));
+    });
+    await waitFor(() => expect(listbox.getAttribute("data-placement")).toBe("bottom"));
+    expect(parseFloat(listbox.style.top)).toBeGreaterThan(10);
+    heightSpy.mockRestore();
+  });
+
+  it("TokenPreview is absolutely positioned when not portaled (fixed only for portals)", () => {
+    render(
+      <PromptBox initialTokens={[{ id: "m1", kind: "mention", trigger: "@", value: "a", label: "a" }]}>
+        <div style={{ position: "relative" }}>
+          <PromptBox.HighlightOverlay data-testid="tp-overlay" />
+          <PromptBox.Input aria-label="TP Input" />
+        </div>
+        <PromptBox.TokenPreview />
+      </PromptBox>,
+    );
+    const chip = screen
+      .getByTestId("tp-overlay")
+      .querySelector('[data-promptbox-token-id="m1"]') as HTMLElement;
+    clickChip(chip);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.style.position).toBe("absolute");
+  });
+
+  it("does not drop distinct clipboard files that share name/size/type", () => {
+    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() });
+    const a = new File(["1"], "image.png", { type: "image/png" });
+    const b = new File(["2"], "image.png", { type: "image/png" });
+    const items = [a, b, a].map((f) => ({ kind: "file", getAsFile: () => f }));
+    const dt = { files: { length: 0 }, items } as unknown as DataTransfer;
+    expect(extractFilesFromClipboard(dt)).toHaveLength(2);
+  });
+
+  it("re-filters trigger results when only keywords/meta/data change", () => {
+    const base: TriggerItem[] = [{ id: "x", label: "alpha", value: "alpha" }];
+    const engine = createPromptEngine({ triggers: [{ char: "@", items: base }] });
+    engine.insertText("@zeta");
+    expect(engine.getSnapshot().triggerItems).toHaveLength(0);
+    engine.updateOptions({
+      triggers: [{ char: "@", items: [{ ...base[0]!, keywords: ["zeta"] }] }],
+    });
+    expect(engine.getSnapshot().triggerItems).toHaveLength(1);
+  });
+
+  it("never opens a trigger mid-path (/usr/local/bin, @@x)", () => {
+    expect(detectActiveTrigger("/usr/local/bin", DEFAULT_TRIGGERS)).toBeNull();
+    expect(detectActiveTrigger("see /usr/lo", DEFAULT_TRIGGERS)).toBeNull();
+    expect(detectActiveTrigger("a/b/c", DEFAULT_TRIGGERS)).toBeNull();
+    expect(detectActiveTrigger("/usr", DEFAULT_TRIGGERS)?.query).toBe("usr");
+    expect(detectActiveTrigger("@src/app", DEFAULT_TRIGGERS)?.query).toBe("src/app");
+  });
+
+  it("undo/redo preserve the original interleaved order of file and paste attachments", () => {
+    const engine = createPromptEngine({ pasteMode: "tray", collapsePasteLines: 3 });
+    engine.paste("p1\np1\np1");
+    engine.addAttachments([{ id: "file1", name: "f.txt", type: "text/plain", size: 1 }]);
+    engine.paste("p2\np2\np2");
+    const order = () =>
+      engine.getSnapshot().attachments.map((a) => (a.kind === "paste" ? "paste" : a.id));
+    expect(order()).toEqual(["paste", "file1", "paste"]);
+    engine.undo();
+    expect(order()).toEqual(["paste", "file1"]);
+    engine.redo();
+    expect(order()).toEqual(["paste", "file1", "paste"]);
+  });
+
+  it("never shows the trigger popover while readOnly and re-detects when editable again", () => {
+    const engine = createPromptEngine({ triggers: DEFAULT_TRIGGERS });
+    engine.insertText("@ap");
+    expect(engine.getSnapshot().activeTrigger).not.toBeNull();
+    engine.updateOptions({ readOnly: true });
+    expect(engine.getSnapshot().activeTrigger).toBeNull();
+    engine.updateOptions({ readOnly: false });
+    expect(engine.getSnapshot().activeTrigger?.query).toBe("ap");
+  });
+
+  it("package exports point require-condition types at .d.cts", async () => {
+    const pkg = (await import("../../package.json")).default as {
+      exports: Record<string, { require?: { types: string }; import?: { types: string } }>;
+    };
+    for (const sub of [".", "./react"]) {
+      expect(pkg.exports[sub]?.require?.types).toMatch(/\.d\.cts$/);
+      expect(pkg.exports[sub]?.import?.types).toMatch(/\.d\.ts$/);
     }
   });
 });

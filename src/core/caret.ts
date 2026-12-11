@@ -41,12 +41,9 @@ export function getCaretCoordinates(
   textarea: HTMLTextAreaElement | null | undefined,
   offset: number,
 ): CaretCoordinates {
-  if (
-    !textarea ||
-    typeof window === "undefined" ||
-    typeof document === "undefined" ||
-    !document.body
-  ) {
+  const doc = textarea?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const view = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  if (!textarea || !doc || !view || !doc.body) {
     return {
       top: 0,
       left: 0,
@@ -58,8 +55,8 @@ export function getCaretCoordinates(
 
   const value = textarea.value ?? "";
   const clampedOffset = Math.max(0, Math.min(offset, value.length));
-  const computed = window.getComputedStyle(textarea);
-  const mirror = document.createElement("div");
+  const computed = view.getComputedStyle(textarea);
+  const mirror = doc.createElement("div");
 
   mirror.style.position = "absolute";
   mirror.style.visibility = "hidden";
@@ -83,7 +80,7 @@ export function getCaretCoordinates(
 
   mirror.textContent = value.slice(0, clampedOffset);
 
-  const marker = document.createElement("span");
+  const marker = doc.createElement("span");
   marker.textContent = value.slice(clampedOffset, clampedOffset + 1) || "\u200b";
   mirror.appendChild(marker);
 
@@ -92,7 +89,7 @@ export function getCaretCoordinates(
   const fontSize = parseFloat(computed.fontSize) || 16;
   const lineHeight = parseFloat(computed.lineHeight) || Math.round(fontSize * 1.4);
 
-  document.body.appendChild(mirror);
+  doc.body.appendChild(mirror);
   try {
     const borderTop = parseFloat(computed.borderTopWidth) || 0;
     const borderLeft = parseFloat(computed.borderLeftWidth) || 0;

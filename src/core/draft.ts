@@ -52,6 +52,25 @@ export interface DraftAdapter {
   clear(): void;
 }
 
+/** Options for `serializeDraft`. */
+export interface DraftSerializeOptions {
+  /**
+   * Drop inline `PasteToken`s and tray `PasteAttachment`s from the persisted draft
+   * (default: `false`). Drafts otherwise store raw pasted content (logs, code, secrets)
+   * in plain text in storage.
+   */
+  excludePastes?: boolean;
+}
+
+/** Options for `createStorageDraftAdapter`. */
+export interface StorageDraftAdapterOptions extends DraftSerializeOptions {
+  /**
+   * Maximum draft age in milliseconds. Older drafts are discarded (and removed
+   * from storage) by `load()`. Default: no expiry.
+   */
+  maxAge?: number;
+}
+
 const VALID_PASTE_KINDS = new Set<PasteKind>(["JSON", "Code", "Log", "Pasted text"]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -87,10 +106,16 @@ function extractPasteAttachments(input: DraftInput): PasteAttachment[] {
 /**
  * Serializes prompt tokens and tray `PasteAttachment`s into a version 1 JSON string,
  * preserving `@mentions`, `/commands`, and `PasteToken`s while safely omitting `File` objects.
+ *
+ * Note: pasted content is stored verbatim; pass `{ excludePastes: true }` to omit it.
  */
-export function serializeDraft(input: DraftInput): string {
-  const tokens = normalizeTokens(cloneTokens(Array.isArray(input.tokens) ? input.tokens : []));
-  const pasteAttachments = extractPasteAttachments(input);
+export function serializeDraft(input: DraftInput, options?: DraftSerializeOptions): string {
+  let tokens = normalizeTokens(cloneTokens(Array.isArray(input.tokens) ? input.tokens : []));
+  let pasteAttachments = extractPasteAttachments(input);
+  if (options?.excludePastes) {
+    tokens = normalizeTokens(tokens.filter((t) => t.kind !== "paste"));
+    pasteAttachments = [];
+  }
 
   const payload: SerializedPromptDraft = {
     version: 1,
@@ -279,10 +304,15 @@ function resolveDefaultStorage(): DraftStorageLike | null {
 /**
  * Creates a resilient `DraftAdapter` backed by `storage` (defaulting to `window.localStorage`
  * when available). Gracefully handles SSR (`null` storage), corrupt JSON, and `QuotaExceededError`.
+ *
+ * Restore a loaded draft into an editor with `engine.loadDraft(adapter.load())`.
+ * Use `options.excludePastes` to avoid persisting raw pasted content and
+ * `options.maxAge` (ms) to expire stale drafts.
  */
 export function createStorageDraftAdapter(
   key: string,
   storage?: DraftStorageLike | null,
+  options?: StorageDraftAdapterOptions,
 ): DraftAdapter {
   const resolveStorage = (): DraftStorageLike | null =>
     storage !== undefined ? storage : resolveDefaultStorage();
@@ -292,7 +322,7 @@ export function createStorageDraftAdapter(
       const target = resolveStorage();
       if (!target) return false;
       try {
-        target.setItem(key, serializeDraft(draft));
+        target.setItem(key, serializeDraft(draft, options));
         return true;
       } catch {
         return false;
@@ -303,7 +333,16 @@ export function createStorageDraftAdapter(
       if (!target) return null;
       try {
         const raw = target.getItem(key);
-        return deserializeDraft(raw);
+        const draft = deserializeDraft(raw);
+        if (
+          draft &&
+          options?.maxAge !== undefined &&
+          Date.now() - draft.updatedAt > options.maxAge
+        ) {
+          target.removeItem(key);
+          return null;
+        }
+        return draft;
       } catch {
         return null;
       }

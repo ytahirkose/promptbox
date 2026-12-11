@@ -1,6 +1,6 @@
-# promptbox v1.1.0 — Complete Reference
+# promptbox v1.2.0 — Complete Reference
 
-> Zero-dependency headless AI prompt composer (`~10 KB` min+gzip core; `~16 KB` min+gzip with React 18/19 bindings).
+> Zero-dependency headless AI prompt composer (`~13 KB` min+gzip core; `~20 KB` min+gzip with React 18/19 bindings).
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -86,7 +86,9 @@ Package exports:
 - `disabled?: boolean` (default `false`)
 - `readOnly?: boolean` (default `false`)
 - `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`
-- `onSubmit?: (payload: PromptSubmitPayload) => unknown` — throwing or returning/resolving `false` restores pre-submit tokens, attachments, and undo stack (unless `clearOnSubmit === false` or `"always"`)
+- `onSubmit?: (payload: PromptSubmitPayload) => unknown` — throwing or returning/resolving `false` restores pre-submit tokens, attachments, and undo stack (unless `clearOnSubmit === false` or `"always"`, or the user typed new input while an async submit was pending — that input is kept)
+- `onSubmitError?: (failure: PromptSubmitFailure) => void` — `{ reason: "error" | "cancelled", error, payload, restored }`; without it, thrown/rejected errors are logged with `console.error` (never rethrown)
+- `revokePreviewUrlsOnSubmit?: boolean` (default `true`) — revoke submitted `blob:` preview URLs once `onSubmit` settles successfully
 - `onChange?: (text: string, tokens: PromptToken[]) => void`
 - `onFilesAdded?: (attachments: FileAttachment[]) => void`
 - `onFileRejected?: (rejected: RejectedFile[]) => void`
@@ -124,7 +126,9 @@ Methods:
 - `clear(options?: { clearAttachments?: boolean }): void` (revokes `blob:` URLs when `clearAttachments` is true)
 - `getSubmitPayload(): PromptSubmitPayload`
 - `submit(): PromptSubmitPayload | null`
-- `abortPendingSearches(): void`, `resume(): void`, `destroy(): void`, `dispose(): void`
+- `setTokens(tokens, options?: { pasteAttachments?: PasteAttachment[]; cursorOffset?: number }): void` (undoable; keeps file attachments)
+- `loadDraft(draft: SerializedPromptDraft | string | null): boolean` (restore from `createStorageDraftAdapter(key, storage?, { excludePastes?, maxAge? }).load()`)
+- `abortPendingSearches(): void`, `resume(): void` (also recreates `blob:` previews revoked by `destroy()`), `destroy(): void`, `dispose(): void`
 
 ### Token Utilities (`src/core/tokens.ts`)
 `createId`, `cloneToken`, `cloneTokens`, `getTokenDisplayText`, `getTokenSerializedText`, `getTokenSpans`, `normalizeTokens`, `createTextToken`, `getDisplayText`, `serializeTokens`, `countLines`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `isCursorAfterAtomicToken`, `isCursorBeforeAtomicToken`, `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`.
@@ -157,7 +161,7 @@ Key guarantees:
 ### Compound Components
 - `<PromptBox>`: Context provider + drag/drop root (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`). Accepts render-prop `children={(ctx) => ...}`.
 - `<PromptBox.Input>`: Auto-resizing `<textarea>` (`autoResize = true`, `minRows`, `maxRows`).
-- `<PromptBox.HighlightOverlay>`: Mirror overlay synced to textarea typography, size, and scroll (`tokenClassName`, `unstyled`, `onTokenClick`, `onTokenHover`), rendering hit-testable token `<span>` chips (`pointerEvents: "auto"`, `cursor: "pointer"`, `data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) while wrapper and plain text keep `pointerEvents: "none"`.
+- `<PromptBox.HighlightOverlay>`: Mirror overlay synced to textarea typography, size, and scroll (`tokenClassName`, `unstyled`, `onTokenClick`, `onTokenHover`), rendering token `<span>` chips (`data-promptbox-token-id`, `data-token-kind="mention|command|paste"`). The entire overlay is `pointerEvents: "none"` and `aria-hidden`; chip clicks/hovers are hit-tested from textarea pointer events (`interactiveTokens`, default `true`). Use `<PromptBox.Attachments>` for an accessible chip list.
 - `<PromptBox.TokenPreview>` (`PromptBoxTokenPreview`): Floating/portal preview card shown when `activePreviewToken` is set (`portal`, `unstyled`, `renderToken?: (token, { remove, close }) => ReactNode`). Default card displays trigger badge, label, canonical value, `token.data`/`meta` metadata & snippet, Remove Token, and Close (`×`) with `Escape` and outside-click dismissal.
 - `<PromptBox.Trigger char="@" />`: Inserts trigger char at safe boundary (`data-active`, `data-promptbox-trigger`).
 - `<PromptBox.Popover>`: Combobox listbox (`portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`). Supports outside-click dismiss, `onMouseMove` hover sync, `scrollIntoView({ block: "nearest" })`, CSS vars `--promptbox-caret-top` / `--promptbox-caret-left` / `--promptbox-caret-height`, and render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.

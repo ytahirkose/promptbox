@@ -129,8 +129,10 @@ export function usePromptBox(
 
   const onTokenClickRef = useRef(userOnTokenClick);
   const onTokenHoverRef = useRef(userOnTokenHover);
-  onTokenClickRef.current = userOnTokenClick;
-  onTokenHoverRef.current = userOnTokenHover;
+  useIsomorphicLayoutEffect(() => {
+    onTokenClickRef.current = userOnTokenClick;
+    onTokenHoverRef.current = userOnTokenHover;
+  });
 
   const [ownedEngine] = useState<PromptEngine | null>(() =>
     externalEngine ? null : createPromptEngine(engineOptions),
@@ -141,7 +143,9 @@ export function usePromptBox(
   }
   const engine = externalEngine ?? ownedEngine ?? fallbackEngineRef.current!;
 
-  useEffect(() => {
+  // Sync options before paint so a controlled `value` never lags a commit.
+  // `updateOptions` is cheap and bails out when nothing relevant changed.
+  useIsomorphicLayoutEffect(() => {
     if (!externalEngine) {
       engine.updateOptions(engineOptions);
     }
@@ -226,7 +230,7 @@ export function usePromptBox(
   useIsomorphicLayoutEffect(() => {
     const el = inputRef.current;
     if (!el || isComposingRef.current) return;
-    if (typeof document !== "undefined" && document.activeElement !== el) return;
+    if (el.ownerDocument.activeElement !== el) return;
     if (
       el.selectionStart !== state.cursorOffset ||
       el.selectionEnd !== state.cursorOffset
@@ -496,6 +500,20 @@ export function usePromptBox(
                 return;
               }
             }
+            // Popover open but nothing selectable (loading or no matches): the
+            // first Enter dismisses the trigger instead of submitting the raw
+            // `@query`; a subsequent Enter submits normally.
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.altKey &&
+              !mod &&
+              engine.getOptions().submitOnEnter !== false
+            ) {
+              e.preventDefault();
+              engine.dismissTrigger();
+              return;
+            }
             if (e.key === "Escape") {
               e.preventDefault();
               engine.dismissTrigger();
@@ -662,12 +680,15 @@ export function usePromptBox(
         };
       } else {
         let domRect: DOMRect | undefined;
-        if (typeof document !== "undefined") {
+        const ownerDoc =
+          inputRef.current?.ownerDocument ??
+          (typeof document !== "undefined" ? document : null);
+        if (ownerDoc) {
           const selector =
             typeof CSS !== "undefined" && typeof CSS.escape === "function"
               ? `[data-promptbox-token-id="${CSS.escape(token.id)}"]`
               : `[data-promptbox-token-id="${token.id.replace(/"/g, '\\"')}"]`;
-          domRect = document.querySelector(selector)?.getBoundingClientRect();
+          domRect = ownerDoc.querySelector(selector)?.getBoundingClientRect();
         }
         if (domRect) {
           resolvedRect = {

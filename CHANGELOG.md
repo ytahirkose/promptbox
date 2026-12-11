@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `PromptEngine.setTokens(tokens, { pasteAttachments?, cursorOffset? })` and `PromptEngine.loadDraft(draft | json | null)` to restore persisted drafts into a live editor (undoable, fires `onChange`).
+- `createStorageDraftAdapter(key, storage?, { excludePastes?, maxAge? })` and `serializeDraft(input, { excludePastes? })`: opt out of persisting raw pasted content and expire stale drafts (`DraftSerializeOptions`, `StorageDraftAdapterOptions`).
+- `onSubmitError?: (failure: PromptSubmitFailure) => void` option (`reason: "error" | "cancelled"`, `error`, `payload`, `restored`).
+- `revokePreviewUrlsOnSubmit?: boolean` option (default `true`).
+- `reconcileSerializedChange(tokens, nextSerializedText)` helper.
+- `interactiveTokens?: boolean` prop on `<PromptBox.HighlightOverlay>` (default `true`); `data-placement="top|bottom"` on `<PromptBox.Popover>`.
+
+### Fixed
+- **Iframes**: `getCaretCoordinates` now uses the textarea's `ownerDocument`/`defaultView` (mirror appended to the owning document). Popover/TokenPreview portals, outside-click/Escape listeners, `inspectToken` lookup and focus checks also use the owner document.
+- **Failed async submit no longer clobbers new input**: if the user typed while an async `onSubmit` was pending, a rejection or `false` keeps the current input (the failed prompt remains in `ArrowUp` history and is passed to `onSubmitError`). Untouched/empty composers are still restored.
+- **Submit errors are no longer swallowed**: sync throws and async rejections are reported to `onSubmitError`, or logged with `console.error` when no handler is set. `submit()` still never rethrows (non-breaking).
+- **Blob URL leaks**: preview URLs of submitted attachments are revoked once `onSubmit` settles successfully (kept on failure/rollback).
+- **StrictMode / `<Activity>` remount**: `resume()` recreates `blob:` previews revoked by `destroy()`, so still-displayed attachment thumbnails keep working.
+- **Enter with an open popover and no selectable items** (loading or no matches) dismisses the popover instead of submitting the raw `@query`; the next Enter submits.
+- **Hook hygiene**: `usePromptBox` no longer mutates refs during render and syncs options in an isomorphic layout effect, so a controlled `value` never lags a commit.
+- **Controlled `value` preserves chips**: external value changes are diffed in serialized space; only chips touched by the change degrade to text (previously every chip was wiped).
+- **HighlightOverlay no longer blocks the textarea**: the overlay and all chips are `pointer-events: none`; chip click/hover is resolved by hit-testing textarea pointer events (drags/selections ignored). No interactive elements remain inside the `aria-hidden` overlay (removed dead `onBlur`); use `<PromptBox.Attachments>` as the accessible alternative.
+- **Popover positioning**: re-measures on scroll (any scroll container, capture) and window resize of the owner window, and flips above the caret when there is not enough room below.
+- **TokenPreview** uses `position: absolute` (relative to its offset parent) when not portaled; `position: fixed` is only used for portals.
+- **Clipboard dedupe** only drops the *same* `File` object; distinct images sharing a name/size/type (e.g. `image.png`) are kept.
+- **Trigger item equality** now includes `keywords`, `meta`, and `data`, so results re-filter when only those change.
+- **Triggers never open mid-path**: a query containing its own trigger character (e.g. `/usr/local/bin`) is literal text.
+- **Undo/redo attachment order**: file and paste attachments keep their original interleaved order.
+- **Read-only composers** no longer open the (unusable) trigger popover; toggling `readOnly`/`disabled` re-evaluates the trigger.
+- `isSubmitting` is tracked with a pending counter so `allowConcurrentSubmit` no longer clears it while another submit is still pending.
+- **Package exports**: `require` condition now resolves `.d.cts` types for `.` and `./react` (correct CJS typings under `"type": "module"`).
+- Docs/demo/llms/skill files updated to v1.2.0; README size claims updated to measured `~13 KB` core / `~20 KB` React (min+gzip).
+
+### Behaviour changes
+- HighlightOverlay chips are no longer `pointer-events: auto`; custom CSS relying on chip `:hover` should use the `data-hovered="true"` attribute instead.
+- Submitted attachment `blob:` previews are revoked after a successful submit (set `revokePreviewUrlsOnSubmit: false` to keep them).
+- Unhandled submit errors now produce a `console.error` (provide `onSubmitError` to handle them).
+- Enter on an open-but-empty popover dismisses it rather than submitting.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added

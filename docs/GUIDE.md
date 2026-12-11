@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.1.0** — zero-dependency headless AI prompt composer (`~10 KB` min+gzip core / `~16 KB` min+gzip with React 18/19 bindings).
+Complete guide for **`promptbox` v1.2.0** — zero-dependency headless AI prompt composer (`~13 KB` min+gzip core / `~20 KB` min+gzip with React 18/19 bindings).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.1.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~10 KB core / ~14.5 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~13 KB core / ~20 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -183,8 +183,9 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 
 ### 3. `<PromptBox.HighlightOverlay />` Alignment, Zero Ghosting & Interactive Inspection
 `<PromptBox.HighlightOverlay />` mirrors every layout-affecting computed CSS property (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `wordSpacing`, `tabSize`, `whiteSpace`, `wordBreak`, `overflowWrap`, `padding`, `border`, `clientWidth`, `clientHeight`, `scrollTop`, `scrollLeft`) from `<PromptBox.Input />` via `ResizeObserver` + passive `scroll`.
-- Plain-text spans and wrapper elements keep `pointerEvents: "none"` and `color: transparent` so typing, cursor placement, and text selection pass through cleanly to `<textarea>`.
-- Rendered atomic token `<span>` chips (`data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) set `pointerEvents: "auto"` and `cursor: "pointer"` so clicking opens `<PromptBox.TokenPreview />` and fires `onTokenClick` / `onTokenHover` without breaking normal typing.
+- The overlay and every span inside it (including token chips) are `pointer-events: none`, so typing, caret placement, and mouse text selection always reach the `<textarea>`.
+- Token chips (`data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) are still clickable: pointer events received by the `<textarea>` are hit-tested against chip rects, so a plain click on a chip opens `<PromptBox.TokenPreview />` and fires `onTokenClick` / `onTokenHover` (drags/selections are ignored; the textarea cursor becomes `pointer` over chips). Disable with `interactiveTokens={false}`.
+- The overlay is `aria-hidden` and contains no focusable elements. For an accessible, keyboard-reachable alternative render `<PromptBox.Attachments />` (chips with labelled Remove/Expand buttons) or call `inspectToken(token)` from your own controls.
 - **Rule:** Never add horizontal `padding` or `margin` to `[data-token-kind]` inside the overlay; doing so shifts character widths out of sync with the `<textarea>` caret.
 
 ### 4. Keyboard Shortcuts & Atomic Navigation
@@ -202,7 +203,10 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 | `Cmd/Ctrl + Shift + Z` | Redo |
 
 ### 5. Async Rollback & File Validation
-- **Concurrent submit guard & rollback**: While an async `onSubmit` promise is pending, `state.isSubmitting` blocks double submits (override via `allowConcurrentSubmit: true`). If `onSubmit` throws or returns/resolves to `false` (unless `clearOnSubmit="always"`), pre-submit tokens, attachments, and undo snapshots restore automatically.
+- **Concurrent submit guard & rollback**: While an async `onSubmit` promise is pending, `state.isSubmitting` blocks double submits (override via `allowConcurrentSubmit: true`). If `onSubmit` throws or returns/resolves to `false` (unless `clearOnSubmit="always"`), pre-submit tokens, attachments, and undo snapshots restore automatically — unless the user already typed new input while the async submit was pending, in which case that input is kept and the failed prompt stays reachable via `ArrowUp`.
+- **Submit errors are surfaced**: pass `onSubmitError({ reason: "error" | "cancelled", error, payload, restored })` to handle failures (e.g. show a toast or retry with `payload`). Without it, thrown/rejected errors are logged via `console.error`; `submit()` never rethrows.
+- **Preview URL cleanup**: after a cleared submission settles successfully, `blob:` `previewUrl`s of the submitted attachments are revoked (use `payload.attachments[i].file` for uploads). Set `revokePreviewUrlsOnSubmit: false` if you keep rendering those URLs (you then own revocation).
+- **Enter with an open popover but nothing to select** (async results loading or "No matches") dismisses the popover instead of submitting the raw `@query`; press Enter again to submit.
 - **File & clipboard handling**: Configure `accept`, `maxFileSize`, `maxFiles`, `onFilesAdded`, and `onFileRejected`. Image `blob:` preview URLs are revoked automatically on removal, `clear({ clearAttachments: true })`, and `destroy()`. Synthetic filename text accompanying pasted clipboard images is deduped via `shouldSkipSyntheticFilenamePaste`.
 
 ---
@@ -217,7 +221,7 @@ Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-reado
 Props: `autoResize?: boolean` (default `true`), `minRows?: number`, `maxRows?: number` (default `8`), plus standard `<textarea>` attributes. Exposes ARIA `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`.
 
 ### `<PromptBox.HighlightOverlay>`
-Props: `tokenClassName?: string | ((token: AtomicToken) => string)`, `unstyled?: boolean`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`. Renders hit-testable token `<span>` chips (`pointerEvents: "auto"`, `cursor: "pointer"`, `data-promptbox-token-id={token.id}`) while keeping wrapper and plain text `pointerEvents: "none"`.
+Props: `tokenClassName?: string | ((token: AtomicToken) => string)`, `unstyled?: boolean`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`. `interactiveTokens?: boolean` (default `true`). The whole overlay is `pointerEvents: "none"`; chip clicks/hovers (`data-promptbox-token-id={token.id}`) are detected by hit-testing pointer events on the `<textarea>`, so selection is never blocked.
 
 ### `<PromptBox.TokenPreview>`
 Floating/anchored inspection card rendered when `activePreviewToken` is set (supports `portal?: boolean | HTMLElement`, `unstyled?: boolean`, and `renderToken?: (token, { remove, close }) => ReactNode`). Default card displays trigger badge, label, canonical value, `token.data` / `meta` metadata & snippet, **Remove Token**, and **Close** (`×`), dismissing cleanly on `Escape` or outside click.
@@ -236,6 +240,22 @@ Automatically exposes CSS vars `--promptbox-caret-top`, `--promptbox-caret-left`
 Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 ---
+
+### Draft Persistence
+
+```ts
+import { createPromptEngine, createStorageDraftAdapter } from "promptbox";
+
+const drafts = createStorageDraftAdapter("chat:42", undefined, {
+  excludePastes: true, // don't persist raw pasted logs/code/secrets
+  maxAge: 7 * 24 * 60 * 60 * 1000, // expire after a week
+});
+const engine = createPromptEngine({ onChange: () => drafts.save(engine.getSnapshot()) });
+engine.loadDraft(drafts.load()); // restores chips + tray pastes (undoable)
+```
+
+- `engine.loadDraft(draft | json | null)` returns `false` for missing/invalid drafts; `engine.setTokens(tokens, { pasteAttachments?, cursorOffset? })` replaces content programmatically (keeps file attachments).
+- Drafts store pasted content verbatim unless `excludePastes` is set; `File` objects are never persisted.
 
 ## Framework-Agnostic Core (`promptbox`)
 

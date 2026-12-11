@@ -188,13 +188,15 @@ export function extractFilesFromClipboard(
   if (!dataTransfer) return [];
 
   const collected: File[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<File>();
 
+  // Only dedupe the *same* File object. Distinct clipboard images frequently
+  // share a synthetic name (`image.png`), size, and type, so keying on those
+  // fields would silently drop legitimate attachments.
   const addFile = (file: File | null | undefined) => {
     if (!file) return;
-    const key = `${file.name}:${file.size}:${file.type}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (seen.has(file)) return;
+    seen.add(file);
     collected.push(file);
   };
 

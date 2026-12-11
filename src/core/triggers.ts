@@ -6,6 +6,8 @@ import type { TriggerConfig, TriggerItem, TriggerMatch } from "../types.js";
  * Enforces strict word-boundary rules: the trigger character must appear at
  * index `0` or be immediately preceded by whitespace so inline strings like
  * `user@example.com` or `https://example.com/path` never trigger falsely.
+ * A query that itself contains the trigger character (e.g. a typed path such as
+ * `/usr/local/bin`) is treated as literal text and never opens the popover.
  */
 export function detectActiveTrigger(
   textBeforeCursor: string,
@@ -35,6 +37,11 @@ export function detectActiveTrigger(
       const hasValidBoundary = idx === 0 || /\s/.test(prevChar);
 
       if (hasValidBoundary) {
+        // A query can never contain its own trigger character: `/usr/local/bin`
+        // or `@@foo` are paths/literals, not an in-progress command or mention.
+        if (query.includes(char)) {
+          break;
+        }
         const allowSpaces = trigger.allowSpaces ?? false;
         const minLen = trigger.minQueryLength ?? 0;
 

@@ -36,6 +36,23 @@ const useIsomorphicLayoutEffect =
 
 const PromptBoxContext = createContext<UsePromptBoxReturn | null>(null);
 
+const POPOVER_GAP = 4;
+
+function areCaretsEqual(
+  a: CaretCoordinates | null,
+  b: CaretCoordinates | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.top === b.top &&
+    a.left === b.left &&
+    a.height === b.height &&
+    a.viewportTop === b.viewportTop &&
+    a.viewportLeft === b.viewportLeft
+  );
+}
+
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   if (!ref) return;
   if (typeof ref === "function") {
@@ -92,6 +109,8 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       maxFileSize,
       accept,
       onSubmit,
+      onSubmitError,
+      revokePreviewUrlsOnSubmit,
       onChange,
       onFilesAdded,
       onFileRejected,
@@ -124,6 +143,8 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       maxFileSize,
       accept,
       onSubmit,
+      onSubmitError,
+      revokePreviewUrlsOnSubmit,
       onChange,
       onFilesAdded,
       onFileRejected,
@@ -226,6 +247,13 @@ export interface PromptBoxHighlightOverlayProps
     token: AtomicToken | null,
     event?: ReactMouseEvent<HTMLElement>,
   ) => void;
+  /**
+   * Detect clicks/hovers over inline chips (default: `true`). The overlay itself is
+   * always `pointer-events: none`; chip hits are resolved by hit-testing pointer
+   * events received by the `<textarea>`, so text selection and caret placement
+   * are never blocked.
+   */
+  interactiveTokens?: boolean;
 }
 
 const DEFAULT_TOKEN_MARK_STYLES: Record<AtomicToken["kind"], CSSProperties> = {
@@ -288,6 +316,7 @@ const PromptBoxHighlightOverlay = forwardRef<
     unstyled = false,
     onTokenClick,
     onTokenHover,
+    interactiveTokens = true,
     style,
     ...rest
   },
@@ -295,6 +324,14 @@ const PromptBoxHighlightOverlay = forwardRef<
 ) {
   const ctx = usePromptBoxContext();
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const onTokenClickPropRef = useRef(onTokenClick);
+  const onTokenHoverPropRef = useRef(onTokenHover);
+  const ctxRef = useRef(ctx);
+  useIsomorphicLayoutEffect(() => {
+    onTokenClickPropRef.current = onTokenClick;
+    onTokenHoverPropRef.current = onTokenHover;
+    ctxRef.current = ctx;
+  });
 
   const setRefs = useCallback(
     (node: HTMLDivElement | null) => {
@@ -367,6 +404,130 @@ const PromptBoxHighlightOverlay = forwardRef<
     };
   }, [ctx.inputRef, syncMetricsAndScroll]);
 
+  // Resolve chip clicks/hovers by hit-testing native pointer events that reach
+  // the textarea (the overlay never intercepts the pointer).
+  useEffect(() => {
+    const textarea = ctx.inputRef.current;
+    if (!interactiveTokens || !textarea) return;
+
+    let hovered: HTMLElement | null = null;
+    let downAt: { x: number; y: number } | null = null;
+
+    const hitTest = (x: number, y: number): HTMLElement | null => {
+      const overlay = overlayRef.current;
+      if (!overlay) return null;
+      const chips = overlay.querySelectorAll<HTMLElement>("[data-promptbox-token-id]");
+      for (const chip of Array.from(chips)) {
+        const rects =
+          typeof chip.getClientRects === "function" ? Array.from(chip.getClientRects()) : [];
+        const candidates = rects.length > 0 ? rects : [chip.getBoundingClientRect()];
+        for (const r of candidates) {
+          if (r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+            return chip;
+          }
+        }
+      }
+      return null;
+    };
+
+    const findToken = (chip: HTMLElement): AtomicToken | null => {
+      const id = chip.getAttribute("data-promptbox-token-id");
+      const tok = ctxRef.current.state.tokens.find((t) => t.id === id);
+      return tok && tok.kind !== "text" ? tok : null;
+    };
+
+    // Synthesize a React-like event object so existing callback signatures keep working.
+    const asReactEvent = (native: MouseEvent, chip: HTMLElement) => {
+      let prevented = false;
+      return {
+        nativeEvent: native,
+        currentTarget: chip,
+        target: chip,
+        clientX: native.clientX,
+        clientY: native.clientY,
+        type: native.type,
+        preventDefault: () => {
+          prevented = true;
+        },
+        stopPropagation: () => {},
+        isDefaultPrevented: () => prevented,
+        get defaultPrevented() {
+          return prevented;
+        },
+      } as unknown as ReactMouseEvent<HTMLElement>;
+    };
+
+    const baseCursor = textarea.style.cursor;
+    const setHovered = (chip: HTMLElement | null, native: MouseEvent) => {
+      if (chip === hovered) return;
+      const prev = hovered;
+      hovered = chip;
+      textarea.style.cursor = chip ? "pointer" : baseCursor;
+      if (prev) {
+        prev.removeAttribute("data-hovered");
+        const ev = asReactEvent(native, prev);
+        onTokenHoverPropRef.current?.(null, ev);
+        ctxRef.current.onTokenHover(null, ev);
+      }
+      if (chip) {
+        const tok = findToken(chip);
+        if (!tok) return;
+        chip.setAttribute("data-hovered", "true");
+        const ev = asReactEvent(native, chip);
+        onTokenHoverPropRef.current?.(tok, ev);
+        ctxRef.current.onTokenHover(tok, ev);
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (e.buttons !== 0) return; // dragging a selection
+      setHovered(hitTest(e.clientX, e.clientY), e);
+    };
+    const onMouseLeave = (e: MouseEvent) => setHovered(null, e);
+    const onMouseDown = (e: MouseEvent) => {
+      downAt = { x: e.clientX, y: e.clientY };
+    };
+    const onClick = (e: MouseEvent) => {
+      const start = downAt;
+      downAt = null;
+      // Ignore drags (text selection) and clicks that produced a selection range.
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+      if (textarea.selectionStart !== textarea.selectionEnd) return;
+      const chip = hitTest(e.clientX, e.clientY);
+      if (!chip) return;
+      const tok = findToken(chip);
+      if (!tok) return;
+      const ev = asReactEvent(e, chip);
+      onTokenClickPropRef.current?.(tok, ev);
+      ctxRef.current.onTokenClick(tok, ev);
+      if (!ev.defaultPrevented) {
+        const rect = chip.getBoundingClientRect();
+        ctxRef.current.inspectToken(tok, {
+          top: rect.top,
+          left: rect.left,
+          bottom: rect.bottom,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+    };
+
+    textarea.addEventListener("mousemove", onMouseMove);
+    textarea.addEventListener("mouseleave", onMouseLeave);
+    textarea.addEventListener("mousedown", onMouseDown);
+    textarea.addEventListener("click", onClick);
+    return () => {
+      textarea.removeEventListener("mousemove", onMouseMove);
+      textarea.removeEventListener("mouseleave", onMouseLeave);
+      textarea.removeEventListener("mousedown", onMouseDown);
+      textarea.removeEventListener("click", onClick);
+      hovered?.removeAttribute("data-hovered");
+      hovered = null;
+      textarea.style.cursor = baseCursor;
+    };
+  }, [ctx.inputRef, interactiveTokens]);
+
   const spans = getTokenSpans(ctx.state.tokens);
 
   return (
@@ -418,36 +579,7 @@ const PromptBoxHighlightOverlay = forwardRef<
               ...(unstyled
                 ? { backgroundColor: "transparent", color: "transparent" }
                 : DEFAULT_TOKEN_MARK_STYLES[token.kind]),
-              pointerEvents: "auto",
-              cursor: "pointer",
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onTokenClick?.(token, e);
-              ctx.onTokenClick(token, e);
-              if (!e.defaultPrevented) {
-                const rect = e.currentTarget.getBoundingClientRect();
-                ctx.inspectToken(token, {
-                  top: rect.top,
-                  left: rect.left,
-                  bottom: rect.bottom,
-                  right: rect.right,
-                  width: rect.width,
-                  height: rect.height,
-                });
-              }
-            }}
-            onMouseEnter={(e) => {
-              onTokenHover?.(token, e);
-              ctx.onTokenHover(token, e);
-            }}
-            onMouseLeave={(e) => {
-              onTokenHover?.(null, e);
-              ctx.onTokenHover(null, e);
-            }}
-            onBlur={() => {
-              onTokenHover?.(null);
-              ctx.onTokenHover(null);
+              pointerEvents: "none",
             }}
           >
             {span.display}
@@ -546,6 +678,9 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
       ctx.state;
     const popoverRef = useRef<HTMLDivElement | null>(null);
     const [caret, setCaret] = useState<CaretCoordinates | null>(null);
+    // Height of the popover when flipped above the caret (`null` = placed below).
+    const [flipHeight, setFlipHeight] = useState<number | null>(null);
+    const shouldFollowCaret = followCaret ?? Boolean(portal);
 
     const setRefs = useCallback(
       (node: HTMLDivElement | null) => {
@@ -557,24 +692,82 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
 
     const isOpen = Boolean(activeTrigger);
 
-    // Measure caret position whenever trigger opens or query updates
-    useIsomorphicLayoutEffect(() => {
+    const startOffset = activeTrigger?.startOffset;
+    const measure = useCallback(() => {
       if (!isOpen) {
         setCaret(null);
+        setFlipHeight(null);
         return;
       }
-      setCaret(ctx.getCaretCoordinates(activeTrigger?.startOffset));
+      const next = ctx.getCaretCoordinates(startOffset);
+      setCaret((prev) => (areCaretsEqual(prev, next) ? prev : next));
+
+      // Flip above the caret when there is not enough room below but enough above.
+      let nextFlip: number | null = null;
+      const el = popoverRef.current;
+      const view = ctx.inputRef.current?.ownerDocument.defaultView;
+      if (shouldFollowCaret && next && el && view) {
+        const height = el.offsetHeight;
+        const viewportHeight = view.innerHeight;
+        if (height > 0 && viewportHeight > 0) {
+          const fitsBelow =
+            next.viewportTop + next.height + POPOVER_GAP + height <= viewportHeight;
+          const fitsAbove = next.viewportTop - POPOVER_GAP - height >= 0;
+          if (!fitsBelow && fitsAbove) {
+            nextFlip = height;
+          }
+        }
+      }
+      setFlipHeight(nextFlip);
+    }, [isOpen, startOffset, shouldFollowCaret, ctx.getCaretCoordinates, ctx.inputRef]);
+
+    // Measure caret position whenever trigger opens, query/content updates, or results resize
+    useIsomorphicLayoutEffect(() => {
+      measure();
     }, [
-      isOpen,
-      activeTrigger?.startOffset,
+      measure,
       activeTrigger?.query,
       ctx.state.displayText,
-      ctx.getCaretCoordinates,
+      triggerItems.length,
+      triggerLoading,
     ]);
+
+    // Re-measure on scroll (any scroll container, via capture) and window resize
+    useEffect(() => {
+      if (!isOpen) return;
+      const view =
+        ctx.inputRef.current?.ownerDocument.defaultView ??
+        (typeof window !== "undefined" ? window : null);
+      if (!view) return;
+      let frame = 0;
+      const schedule = () => {
+        if (typeof view.requestAnimationFrame !== "function") {
+          measure();
+          return;
+        }
+        if (frame) return;
+        frame = view.requestAnimationFrame(() => {
+          frame = 0;
+          measure();
+        });
+      };
+      view.addEventListener("scroll", schedule, { capture: true, passive: true });
+      view.addEventListener("resize", schedule);
+      return () => {
+        view.removeEventListener("scroll", schedule, { capture: true });
+        view.removeEventListener("resize", schedule);
+        if (frame && typeof view.cancelAnimationFrame === "function") {
+          view.cancelAnimationFrame(frame);
+        }
+      };
+    }, [isOpen, measure, ctx.inputRef]);
 
     // Dismiss on outside click
     useEffect(() => {
-      if (!isOpen || typeof document === "undefined") return;
+      const ownerDoc =
+        ctx.inputRef.current?.ownerDocument ??
+        (typeof document !== "undefined" ? document : null);
+      if (!isOpen || !ownerDoc) return;
       const handleOutsidePointer = (e: MouseEvent) => {
         const target = e.target as Node | null;
         if (!target) return;
@@ -588,9 +781,9 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
         }
         ctx.engine.dismissTrigger();
       };
-      document.addEventListener("mousedown", handleOutsidePointer);
+      ownerDoc.addEventListener("mousedown", handleOutsidePointer);
       return () => {
-        document.removeEventListener("mousedown", handleOutsidePointer);
+        ownerDoc.removeEventListener("mousedown", handleOutsidePointer);
       };
     }, [isOpen, ctx.engine, ctx.inputRef]);
 
@@ -659,7 +852,6 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
       ));
     }
 
-    const shouldFollowCaret = followCaret ?? Boolean(portal);
     const computedPositionStyle: CSSProperties = {};
     if (caret) {
       (computedPositionStyle as Record<string, string>)["--promptbox-caret-top"] =
@@ -671,15 +863,13 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
       ] = `${caret.height}px`;
 
       if (shouldFollowCaret) {
-        if (portal) {
-          computedPositionStyle.position = "fixed";
-          computedPositionStyle.top = caret.viewportTop + caret.height + 4;
-          computedPositionStyle.left = caret.viewportLeft;
-        } else {
-          computedPositionStyle.position = "absolute";
-          computedPositionStyle.top = caret.top + caret.height + 4;
-          computedPositionStyle.left = caret.left;
-        }
+        const baseTop = portal ? caret.viewportTop : caret.top;
+        computedPositionStyle.position = portal ? "fixed" : "absolute";
+        computedPositionStyle.top =
+          flipHeight !== null
+            ? baseTop - POPOVER_GAP - flipHeight
+            : baseTop + caret.height + POPOVER_GAP;
+        computedPositionStyle.left = portal ? caret.viewportLeft : caret.left;
       }
     }
 
@@ -691,6 +881,7 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
         hidden={!isOpen}
         data-open={isOpen ? "true" : "false"}
         data-loading={triggerLoading ? "true" : "false"}
+        data-placement={flipHeight !== null ? "top" : "bottom"}
         style={{ ...computedPositionStyle, ...style }}
         {...rest}
       >
@@ -699,7 +890,10 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
     );
 
     if (portal && typeof document !== "undefined") {
-      const container = portal === true ? document.body : portal;
+      const container =
+        portal === true
+          ? (ctx.inputRef.current?.ownerDocument.body ?? document.body)
+          : portal;
       return createPortal(popoverEl, container);
     }
 
@@ -920,6 +1114,43 @@ export const PromptBoxTokenPreview = forwardRef<
   const ctx = usePromptBoxContext();
   const previewRef = useRef<HTMLDivElement | null>(null);
   const activePreview = ctx.activePreviewToken;
+  const isPortaled = Boolean(portal) && typeof document !== "undefined";
+  // Offset-parent-relative position used when the card is NOT portaled.
+  const [inlinePos, setInlinePos] = useState<{ top: number; left: number } | null>(
+    null,
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    const el = previewRef.current;
+    if (!activePreview || isPortaled || !el) {
+      setInlinePos(null);
+      return;
+    }
+    const { rect } = activePreview;
+    const top = (rect.bottom || rect.top + rect.height) + 8;
+    const left = Math.max(8, rect.left);
+    const doc = el.ownerDocument;
+    const view = doc.defaultView;
+    const parent = el.offsetParent as HTMLElement | null;
+    let next: { top: number; left: number };
+    const parentIsRoot =
+      !parent ||
+      parent === doc.documentElement ||
+      (parent === doc.body &&
+        (view?.getComputedStyle(doc.body).position ?? "static") === "static");
+    if (parentIsRoot) {
+      next = { top: top + (view?.scrollY ?? 0), left: left + (view?.scrollX ?? 0) };
+    } else {
+      const pr = parent.getBoundingClientRect();
+      next = {
+        top: top - pr.top - parent.clientTop + parent.scrollTop,
+        left: left - pr.left - parent.clientLeft + parent.scrollLeft,
+      };
+    }
+    setInlinePos((prev) =>
+      prev && prev.top === next.top && prev.left === next.left ? prev : next,
+    );
+  }, [activePreview, isPortaled]);
 
   const setRefs = useCallback(
     (node: HTMLDivElement | null) => {
@@ -930,7 +1161,10 @@ export const PromptBoxTokenPreview = forwardRef<
   );
 
   useEffect(() => {
-    if (!activePreview || typeof document === "undefined") return;
+    const ownerDoc =
+      ctx.inputRef.current?.ownerDocument ??
+      (typeof document !== "undefined" ? document : null);
+    if (!activePreview || !ownerDoc) return;
 
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -951,11 +1185,11 @@ export const PromptBoxTokenPreview = forwardRef<
       ctx.dismissTokenPreview();
     };
 
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handlePointerDown);
+    ownerDoc.addEventListener("keydown", handleKeyDown);
+    ownerDoc.addEventListener("mousedown", handlePointerDown);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handlePointerDown);
+      ownerDoc.removeEventListener("keydown", handleKeyDown);
+      ownerDoc.removeEventListener("mousedown", handlePointerDown);
     };
   }, [activePreview, ctx]);
 
@@ -1189,9 +1423,9 @@ export const PromptBoxTokenPreview = forwardRef<
       data-token-kind={token.kind}
       data-token-id={token.id}
       style={{
-        position: "fixed",
-        top: anchorTop,
-        left: anchorLeft,
+        position: isPortaled ? "fixed" : "absolute",
+        top: isPortaled ? anchorTop : (inlinePos?.top ?? anchorTop),
+        left: isPortaled ? anchorLeft : (inlinePos?.left ?? anchorLeft),
         zIndex: 50,
         ...defaultCardStyle,
         ...style,
@@ -1202,8 +1436,11 @@ export const PromptBoxTokenPreview = forwardRef<
     </div>
   );
 
-  if (portal && typeof document !== "undefined") {
-    const container = portal === true ? document.body : portal;
+  if (isPortaled) {
+    const container =
+      portal === true
+        ? (ctx.inputRef.current?.ownerDocument.body ?? document.body)
+        : (portal as HTMLElement);
     return createPortal(cardEl, container);
   }
 

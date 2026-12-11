@@ -1,6 +1,6 @@
 # promptbox
 
-Zero-dependency headless AI prompt composer (~10 KB core / ~16 KB React min+gzip) — no TipTap, no Lexical, no `contentEditable` bugs.
+Zero-dependency headless AI prompt composer (~13 KB core / ~20 KB React min+gzip) — no TipTap, no Lexical, no `contentEditable` bugs.
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
@@ -46,12 +46,12 @@ export function ChatComposer() {
 ## Highlights
 
 - **Linear Token Stream & Hit-Testable Chips**: Inline `@mentions`, `/commands`, and boundary-safe trigger matching (`user@example.com` never falsely triggers), plus clickable/hoverable inline token `<span>` chips (`onTokenClick`, `onTokenHover`, `<PromptBox.TokenPreview />`).
-- **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill `<span>` highlights synced to `<textarea>` typography and scroll (`pointer-events: auto` on chips, `none` on plain text).
+- **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill `<span>` highlights synced to `<textarea>` typography and scroll (overlay is fully `pointer-events: none`; chip clicks are hit-tested from the textarea so text selection is never blocked).
 - **Smart Paste-Collapse**: Auto-collapses 12+ line `JSON`, `Code`, or `Log` pastes into tray chips (Preview / Expand / Remove) or inline tokens while expanding full content in `payload.text`.
 - **IME / CJK & Atomic Editing**: 4-layer composition guard, atomic `ArrowLeft`/`ArrowRight`/`Backspace`/`Delete`, `Cmd/Ctrl+Z` chip undo, and structured-token `ArrowUp`/`ArrowDown` history.
 - **Token & Character Budget Estimator**: Zero-dep `estimateTextTokens`, `estimatePromptTokens`, and `usePromptBox().getTokenEstimate(options)` handling CJK, Latin/numeric, punctuation, inline `PasteToken`s, tray `PasteAttachment`s, and `FileAttachment`s without double-counting, with custom `tokenizer` and `maxTokens` / `isOverBudget`.
-- **Rich Token Draft Persistence**: Versioned JSON `serializeDraft` / `deserializeDraft` and `createStorageDraftAdapter(key, storage)` preserving `@mentions`, `/commands`, `PasteToken`s, and tray `PasteAttachment`s while safely omitting `File` objects and surviving corrupt JSON / `QuotaExceededError` / SSR `null` storage.
-- **Production Reliability**: Failed async `onSubmit` rollback, validated file/image drops with `blob:` cleanup, cross-document/iframe `defaultView.getComputedStyle` support, React 18/19 `<StrictMode>` + SSR safe (`useSyncExternalStore`).
+- **Rich Token Draft Persistence**: Versioned JSON `serializeDraft` / `deserializeDraft` and `createStorageDraftAdapter(key, storage, { excludePastes, maxAge })` + `engine.loadDraft()` preserving `@mentions`, `/commands`, `PasteToken`s, and tray `PasteAttachment`s while safely omitting `File` objects and surviving corrupt JSON / `QuotaExceededError` / SSR `null` storage.
+- **Production Reliability**: Failed async `onSubmit` rollback (never clobbering text typed while pending) with `onSubmitError`, validated file/image drops with `blob:` cleanup, cross-document/iframe `defaultView.getComputedStyle` support, React 18/19 `<StrictMode>` + SSR safe (`useSyncExternalStore`).
 
 ---
 

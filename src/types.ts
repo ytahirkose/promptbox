@@ -213,6 +213,22 @@ export interface PromptSubmitPayload {
   attachments: PromptAttachment[];
 }
 
+/** Details passed to `onSubmitError` when a submission fails or is cancelled. */
+export interface PromptSubmitFailure {
+  /** `"error"` when `onSubmit` threw/rejected, `"cancelled"` when it returned/resolved `false`. */
+  reason: "error" | "cancelled";
+  /** The thrown value or rejection reason (`undefined` for `"cancelled"`). */
+  error: unknown;
+  /** The payload that failed to submit (useful to retry or re-populate the composer). */
+  payload: PromptSubmitPayload;
+  /**
+   * Whether the pre-submit tokens/attachments were restored into the composer.
+   * `false` when `clearOnSubmit` is `false`/`"always"`, or when the user already
+   * typed new input while an async submit was pending (that input is kept).
+   */
+  restored: boolean;
+}
+
 /** Options for configuring `createPromptEngine` and `usePromptBox`. */
 export interface PromptBoxOptions {
   /** Controlled serialized prompt value. */
@@ -260,9 +276,22 @@ export interface PromptBoxOptions {
   /**
    * Callback fired on prompt submission.
    * Returning `false` (or a rejected/false-resolving Promise) or throwing restores
-   * the pre-submit tokens, attachments, and undo stack unless `clearOnSubmit === "always"`.
+   * the pre-submit tokens, attachments, and undo stack unless `clearOnSubmit === "always"`
+   * or the user already edited the composer while an async submit was pending.
    */
   onSubmit?: (payload: PromptSubmitPayload) => unknown;
+  /**
+   * Callback fired when `onSubmit` throws, rejects, or returns/resolves `false`.
+   * When omitted, thrown/rejected errors are logged with `console.error`
+   * (they are never rethrown from `submit()`).
+   */
+  onSubmitError?: (failure: PromptSubmitFailure) => void;
+  /**
+   * Revoke `blob:` attachment preview URLs once a cleared submission settles
+   * successfully (default: `true`). Set `false` if you keep rendering
+   * `payload.attachments[i].previewUrl` after submit (you then own revocation).
+   */
+  revokePreviewUrlsOnSubmit?: boolean;
   /** Callback fired when prompt text or tokens change. */
   onChange?: (text: string, tokens: PromptToken[]) => void;
   /** Callback fired when accepted files are added via paste, drop, or `addAttachments`. */
