@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-13
+
 ### Added
 - `PromptEngine.setTokens(tokens, { pasteAttachments?, cursorOffset? })` and `PromptEngine.loadDraft(draft | json | null)` to restore persisted drafts into a live editor (undoable, fires `onChange`).
 - `createStorageDraftAdapter(key, storage?, { excludePastes?, maxAge? })` and `serializeDraft(input, { excludePastes? })`: opt out of persisting raw pasted content and expire stale drafts (`DraftSerializeOptions`, `StorageDraftAdapterOptions`).

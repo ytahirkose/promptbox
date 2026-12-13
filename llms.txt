@@ -1,4 +1,4 @@
-# promptbox (v1.2.0)
+# promptbox (v1.3.0)
 
 > Zero-dependency headless AI prompt composer (~13 KB min+gzip core / ~20 KB min+gzip with React) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), IME/CJK composition safety, atomic cursor/deletion, async rollback, and structured-token prompt history.
 
