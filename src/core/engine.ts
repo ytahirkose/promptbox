@@ -129,7 +129,7 @@ function areRecordsShallowEqual(
 
 function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
   return (
-    typeof val === "object" &&
+    (typeof val === "object" || typeof val === "function") &&
     val !== null &&
     "then" in val &&
     typeof (val as Promise<T>).then === "function"
@@ -226,6 +226,7 @@ function areSnapshotsEqual(a: PromptEngineState, b: PromptEngineState): boolean 
     a.cursor.offset !== b.cursor.offset ||
     a.isEmpty !== b.isEmpty ||
     a.isSubmitting !== b.isSubmitting ||
+    a.isStreaming !== b.isStreaming ||
     a.disabled !== b.disabled ||
     a.readOnly !== b.readOnly ||
     a.triggerLoading !== b.triggerLoading ||
@@ -297,7 +298,7 @@ export class PromptEngine {
     this.options = { ...options };
     this.undoStack = new UndoStack<EditorSnapshot>(options.maxUndoStack ?? 100);
     this.promptHistory = new PromptHistory(
-      options.maxHistory ?? 50,
+      options.maxSentHistory ?? options.maxHistory ?? 50,
       options.initialHistory,
     );
 
@@ -343,14 +344,17 @@ export class PromptEngine {
     const prevTriggers = this.options.triggers;
     const prevDisabled = Boolean(this.options.disabled);
     const prevReadOnly = Boolean(this.options.readOnly);
+    const prevStreaming = Boolean(this.options.isStreaming);
 
     this.options = { ...this.options, ...nextOptions };
 
     if (nextOptions.maxUndoStack !== undefined) {
       this.undoStack.setMaxSize(nextOptions.maxUndoStack);
     }
-    if (nextOptions.maxHistory !== undefined) {
-      this.promptHistory.setMaxSize(nextOptions.maxHistory);
+    if (nextOptions.maxSentHistory !== undefined || nextOptions.maxHistory !== undefined) {
+      this.promptHistory.setMaxSize(
+        this.options.maxSentHistory ?? this.options.maxHistory ?? 50,
+      );
     }
 
     let needsEvaluate = false;
@@ -374,10 +378,14 @@ export class PromptEngine {
 
     const nextDisabled = Boolean(this.options.disabled);
     const nextReadOnly = Boolean(this.options.readOnly);
+    const nextStreaming = Boolean(this.options.isStreaming);
     if (nextDisabled !== prevDisabled || nextReadOnly !== prevReadOnly) {
       // Read-only/disabled composers never show the (unusable) trigger popover;
       // re-enabling re-detects a trigger at the caret.
       needsEvaluate = true;
+      needsCommit = true;
+    }
+    if (nextStreaming !== prevStreaming) {
       needsCommit = true;
     }
 
@@ -632,6 +640,7 @@ export class PromptEngine {
       next,
       Math.min(prevOffset, getDisplayText(next).length),
     );
+    this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
   }
@@ -650,6 +659,7 @@ export class PromptEngine {
       this.pushUndoSnapshot();
       this.tokens = expandPasteToken(this.tokens, id);
       this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
+      this.promptHistory.resetNavigation();
       this.evaluateTrigger();
       this.commit(true);
       return;
@@ -698,8 +708,10 @@ export class PromptEngine {
     let rangeModified = false;
     if (selectionRange && selectionRange.start !== selectionRange.end) {
       const display = getDisplayText(this.tokens);
-      const start = Math.max(0, Math.min(selectionRange.start, display.length));
-      const end = Math.max(start, Math.min(selectionRange.end, display.length));
+      const rawStart = Math.min(selectionRange.start, selectionRange.end);
+      const rawEnd = Math.max(selectionRange.start, selectionRange.end);
+      const start = Math.max(0, Math.min(rawStart, display.length));
+      const end = Math.max(start, Math.min(rawEnd, display.length));
       const cleared = display.slice(0, start) + display.slice(end);
       const reconciled = reconcileTextChange(this.tokens, cleared, start);
       this.tokens = reconciled.tokens;
@@ -836,6 +848,39 @@ export class PromptEngine {
     return true;
   }
 
+  /**
+   * Shell-style alias for `historyUp()`: recall the previous sent prompt while
+   * preserving the current unsent draft until stepping back past the newest entry.
+   */
+  recallPreviousPrompt(): boolean {
+    return this.historyUp();
+  }
+
+  /**
+   * Shell-style alias for `historyDown()`: step forward through sent prompts,
+   * restoring the preserved unsent draft when stepping past the newest entry.
+   */
+  recallNextPrompt(): boolean {
+    return this.historyDown();
+  }
+
+  /** Return a copy of recorded sent-prompt history entries (oldest to newest). */
+  getSentHistory(): readonly string[] {
+    return this.promptHistory.getEntries();
+  }
+
+  /**
+   * Invoke `options.onStop()` when `isStreaming` is `true`.
+   * Returns `true` when `onStop` was called, `false` otherwise.
+   */
+  stop(): boolean {
+    if (!this.options.isStreaming || !this.options.onStop) {
+      return false;
+    }
+    this.options.onStop();
+    return true;
+  }
+
   /** Clear tokens (and optionally attachments, revoking any `blob:` URLs). */
   clear(options?: { clearAttachments?: boolean }): void {
     const hasPasteAtts = this.attachments.some(isPasteAttachment);
@@ -906,7 +951,10 @@ export class PromptEngine {
    */
   submit(): PromptSubmitPayload | null {
     if (this.options.disabled) return null;
-    if (this.pendingSubmits > 0 && !this.options.allowConcurrentSubmit) {
+    if (
+      (this.pendingSubmits > 0 || this.options.isStreaming) &&
+      !this.options.allowConcurrentSubmit
+    ) {
       return null;
     }
 
@@ -1012,7 +1060,9 @@ export class PromptEngine {
             this.commit(false);
           }
         } else {
-          this.promptHistory.restoreState(savedHistory);
+          if (!this.options.allowConcurrentSubmit) {
+            this.promptHistory.restoreState(savedHistory);
+          }
           this.commit(false);
         }
         reportFailure({ reason, error, payload, restored });
@@ -1279,7 +1329,7 @@ export class PromptEngine {
 
     this.activeTrigger = match;
     this.activeItemIndex = 0;
-    const maxResults = match.trigger.maxResults ?? 8;
+    const maxResults = Math.max(0, match.trigger.maxResults ?? 8);
 
     if (Array.isArray(match.trigger.items)) {
       this.abortSearch();
@@ -1305,23 +1355,27 @@ export class PromptEngine {
         result.then(
           (items) => {
             if (seq !== this.searchSeq) return;
-            this.triggerItems = items.slice(0, maxResults);
+            this.abortController = null;
+            this.triggerItems = Array.isArray(items) ? items.slice(0, maxResults) : [];
             this.triggerLoading = false;
             this.activeItemIndex = 0;
             this.commit();
           },
           () => {
             if (seq !== this.searchSeq) return;
+            this.abortController = null;
             this.triggerItems = [];
             this.triggerLoading = false;
             this.commit();
           },
         );
       } else {
-        this.triggerItems = result.slice(0, maxResults);
+        this.abortController = null;
+        this.triggerItems = Array.isArray(result) ? result.slice(0, maxResults) : [];
         this.triggerLoading = false;
       }
     } catch {
+      this.abortController = null;
       this.triggerItems = [];
       this.triggerLoading = false;
     }
@@ -1339,6 +1393,7 @@ export class PromptEngine {
       cursorOffset,
       isEmpty: this.tokens.length === 0 && this.attachments.length === 0,
       isSubmitting: this.pendingSubmits > 0,
+      isStreaming: Boolean(this.options.isStreaming),
       disabled: Boolean(this.options.disabled),
       readOnly: Boolean(this.options.readOnly),
       activeTrigger: this.activeTrigger,

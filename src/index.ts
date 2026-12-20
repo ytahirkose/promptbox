@@ -8,6 +8,23 @@ export {
 } from "./core/budget.js";
 export { getCaretCoordinates } from "./core/caret.js";
 export {
+  createWebSpeechDictation,
+  isWebSpeechSupported,
+  type DictationAdapter,
+  type DictationCallbacks,
+  type DictationError,
+  type DictationState,
+  type SpeechRecognitionAlternativeLike,
+  type SpeechRecognitionConstructorLike,
+  type SpeechRecognitionErrorEventLike,
+  type SpeechRecognitionEventLike,
+  type SpeechRecognitionHostLike,
+  type SpeechRecognitionLike,
+  type SpeechRecognitionResultLike,
+  type SpeechRecognitionResultListLike,
+  type WebSpeechDictationOptions,
+} from "./core/dictation.js";
+export {
   createStorageDraftAdapter,
   deserializeDraft,
   serializeDraft,
@@ -42,6 +59,26 @@ export {
   type AttachmentValidationOptions,
 } from "./core/paste.js";
 export {
+  toAnthropicContentBlocks,
+  toOpenAIContentParts,
+  toVercelAIMessage,
+  type AnthropicContentBlock,
+  type AnthropicDocumentBlock,
+  type AnthropicImageBlock,
+  type AnthropicTextBlock,
+  type OpenAIContentPart,
+  type OpenAIFileContentPart,
+  type OpenAIImageUrlContentPart,
+  type OpenAITextContentPart,
+  type PromptSerializerInput,
+  type PromptSerializerOptions,
+  type VercelAIContentPart,
+  type VercelAIFilePart,
+  type VercelAIImagePart,
+  type VercelAIMessage,
+  type VercelAITextPart,
+} from "./core/serializers.js";
+export {
   cloneToken,
   cloneTokens,
   countLines,
@@ -69,6 +106,7 @@ export {
   type TokenSpan,
 } from "./core/tokens.js";
 export { detectActiveTrigger, fuzzyFilterItems } from "./core/triggers.js";
+export { sanitizeUrl, type SanitizeUrlOptions } from "./core/url.js";
 export type {
   ActivePreviewToken,
   AtomicToken,

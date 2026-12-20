@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>promptbox v1.3.0 — Live React 19 AI Prompt Playground</title>
+    <title>promptbox v1.4.0 — Live React 19 AI Prompt Playground</title>
     <script type="importmap">
       {
         "imports": {
@@ -468,7 +468,7 @@
         <div>
           <div class="brand">
             <h1>promptbox Playground</h1>
-            <span class="badge">v1.3.0 · Zero-Dep</span>
+            <span class="badge">v1.4.0 · Zero-Dep</span>
             <span class="status-badge" data-mode="fallback">Pure Engine Fallback</span>
           </div>
           <p class="subtitle">
@@ -641,17 +641,23 @@
       }
 
       async function tryMountReactDemo() {
-        const [React, ReactDOMClient, reactPkg] = await Promise.all([
+        const [React, ReactDOMClient, corePkg, reactPkg] = await Promise.all([
           import("react"),
           import("react-dom/client"),
           importFirst([
+            "./dist/index.js",
+            "../dist/index.js",
+            "https://esm.sh/promptbox@1.4.0",
+          ]),
+          importFirst([
             "./dist/react.js",
             "../dist/react.js",
-            "https://esm.sh/promptbox@1.3.0/react?external=react,react-dom",
+            "https://esm.sh/promptbox@1.4.0/react?external=react,react-dom",
           ]),
         ]);
 
         const { createElement: h, useState, useRef, useEffect } = React;
+        const { toVercelAIMessage, toOpenAIContentParts, toAnthropicContentBlocks } = corePkg;
         const { PromptBox } = reactPkg;
 
         function JsonCard({ title, data }) {
@@ -725,6 +731,24 @@
           const [pasteMode, setPasteMode] = useState("tray");
           const [hoveredToken, setHoveredToken] = useState(null);
           const [submittedPayload, setSubmittedPayload] = useState(null);
+          const [isStreaming, setIsStreaming] = useState(false);
+          const [interimVoice, setInterimVoice] = useState("");
+          const [serializerView, setSerializerView] = useState("vercel");
+          const streamTimerRef = useRef(null);
+
+          useEffect(() => {
+            return () => {
+              if (streamTimerRef.current) clearTimeout(streamTimerRef.current);
+            };
+          }, []);
+
+          const stopStreaming = () => {
+            if (streamTimerRef.current) {
+              clearTimeout(streamTimerRef.current);
+              streamTimerRef.current = null;
+            }
+            setIsStreaming(false);
+          };
 
           const triggers = [
             { char: "@", items: FILE_ITEMS },
@@ -735,7 +759,7 @@
             const sample = JSON.stringify(
               {
                 service: "promptbox-api",
-                version: "1.3.0",
+                version: "1.4.0",
                 records: Array.from({ length: 18 }, (_, i) => ({
                   id: i + 1,
                   token: `@file_${i}.ts`,
@@ -797,9 +821,17 @@
               triggers,
               pasteMode,
               collapsePasteLines: 12,
+              isStreaming,
+              onStop: stopStreaming,
               onTokenHover: (tok) => setHoveredToken(tok),
               onSubmit: (payload) => {
                 setSubmittedPayload(payload);
+                setIsStreaming(true);
+                if (streamTimerRef.current) clearTimeout(streamTimerRef.current);
+                streamTimerRef.current = setTimeout(() => {
+                  streamTimerRef.current = null;
+                  setIsStreaming(false);
+                }, 4000);
               },
             },
             (ctx) =>
@@ -816,7 +848,7 @@
                       "div",
                       { className: "brand" },
                       h("h1", null, "promptbox Playground"),
-                      h("span", { className: "badge" }, "v1.3.0 · Zero-Dep"),
+                      h("span", { className: "badge" }, "v1.4.0 · Zero-Dep"),
                       h(
                         "span",
                         { className: "status-badge", "data-mode": "react" },
@@ -884,9 +916,11 @@
                   h(
                     "span",
                     null,
-                    hoveredToken
-                      ? `Hovering ${hoveredToken.kind}: ${hoveredToken.label} (click to inspect)`
-                      : "Tip: Click any highlighted @mention or /command chip inside the editor to open <PromptBox.TokenPreview />.",
+                    interimVoice
+                      ? `Dictating: ${interimVoice}`
+                      : hoveredToken
+                        ? `Hovering ${hoveredToken.kind}: ${hoveredToken.label} (click to inspect)`
+                        : "Tip: Click any highlighted @mention or /command chip to inspect, try Voice, or submit to test streaming Stop (Esc).",
                   ),
                   ctx.activePreviewToken
                     ? h("span", null, `Inspecting: ${ctx.activePreviewToken.token.label}`)
@@ -942,21 +976,33 @@
                       { className: "toolbar" },
                       h(PromptBox.Trigger, { char: "@", className: "btn" }, "@ Files"),
                       h(PromptBox.Trigger, { char: "/", className: "btn" }, "/ Commands"),
+                      h(PromptBox.VoiceButton, {
+                        className: "btn",
+                        onInterimTranscript: (text) => setInterimVoice(text),
+                      }),
                       h(
                         "span",
                         { className: "hints" },
-                        "Enter submit · Shift+Enter newline · ↑/↓ history · Cmd/Ctrl+Z undo",
+                        "Enter submit · Shift+Enter newline · ↑/↓ history · Esc stop · Cmd/Ctrl+Z undo",
                       ),
                     ),
                     h(
-                      "button",
-                      {
-                        type: "button",
-                        className: "btn btn-primary",
-                        disabled: ctx.state.isEmpty || ctx.state.isSubmitting,
-                        onClick: () => ctx.submit(),
-                      },
-                      "Send",
+                      "div",
+                      { className: "toolbar" },
+                      h(PromptBox.StopButton, {
+                        className: "btn",
+                        hideWhenIdle: true,
+                      }),
+                      h(
+                        "button",
+                        {
+                          type: "button",
+                          className: "btn btn-primary",
+                          disabled: ctx.state.isEmpty || ctx.state.isSubmitting || isStreaming,
+                          onClick: () => ctx.submit(),
+                        },
+                        isStreaming ? "Streaming..." : "Send",
+                      ),
                     ),
                   ),
                 ),
@@ -971,6 +1017,49 @@
                     title: "Last Submitted Payload",
                     data: submittedPayload ?? "Submit a prompt with Enter or Send...",
                   }),
+                ),
+                h(
+                  "div",
+                  { className: "card" },
+                  h(
+                    "div",
+                    { className: "card-header" },
+                    h("h2", null, "AI SDK Multimodal Serializer Preview"),
+                    h(
+                      "div",
+                      { className: "toolbar" },
+                      ["vercel", "openai", "anthropic"].map((fmt) =>
+                        h(
+                          "button",
+                          {
+                            key: fmt,
+                            type: "button",
+                            className: serializerView === fmt ? "btn btn-sm btn-primary" : "btn btn-sm",
+                            onClick: () => setSerializerView(fmt),
+                          },
+                          fmt,
+                        ),
+                      ),
+                    ),
+                  ),
+                  h(
+                    "div",
+                    { className: "json-wrap" },
+                    h(
+                      "pre",
+                      { className: "json-view" },
+                      (() => {
+                        const payload = ctx.engine.getSubmitPayload();
+                        const data =
+                          serializerView === "vercel"
+                            ? toVercelAIMessage(payload, { includeContext: true })
+                            : serializerView === "openai"
+                              ? toOpenAIContentParts(payload, { includeContext: true })
+                              : toAnthropicContentBlocks(payload, { includeContext: true });
+                        return JSON.stringify(data, null, 2);
+                      })(),
+                    ),
+                  ),
                 ),
               ),
           );

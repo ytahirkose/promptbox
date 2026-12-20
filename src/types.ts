@@ -253,6 +253,11 @@ export interface PromptBoxOptions {
   maxUndoStack?: number;
   /** Maximum submitted prompt history entries (default: `50`). */
   maxHistory?: number;
+  /**
+   * Maximum sent-prompt recall history entries (alias taking precedence over
+   * `maxHistory`; default: `50`). Set to `0` to disable sent-prompt history.
+   */
+  maxSentHistory?: number;
   /** Initial submitted prompt history (oldest first, newest last). */
   initialHistory?: readonly (string | PromptToken[])[];
   /** Allow submitting when both text/tokens and attachments are empty (default: `false`). */
@@ -263,6 +268,15 @@ export interface PromptBoxOptions {
   clearOnSubmit?: boolean | "always";
   /** Allow concurrent submissions while an async `onSubmit` promise is pending (default: `false`). */
   allowConcurrentSubmit?: boolean;
+  /**
+   * Whether an AI response is currently streaming (default: `false`).
+   * While `true`, `submit()` and `Enter` are guarded against accidental double
+   * submits (unless `allowConcurrentSubmit` is `true`), `Escape` triggers `onStop`
+   * when no popover or preview is open, and `<PromptBox.StopButton />` is active.
+   */
+  isStreaming?: boolean;
+  /** Callback invoked when stopping an active stream via `stop()`, `<PromptBox.StopButton />`, or `Escape`. */
+  onStop?: () => void;
   /** Disable all editing, attachments, triggers, and submission (default: `false`). */
   disabled?: boolean;
   /** Render the composer in read-only mode (default: `false`). */
@@ -309,6 +323,7 @@ export interface PromptEngineState {
   cursorOffset: number;
   isEmpty: boolean;
   isSubmitting: boolean;
+  isStreaming: boolean;
   disabled: boolean;
   readOnly: boolean;
   activeTrigger: TriggerMatch | null;

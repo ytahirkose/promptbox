@@ -8,20 +8,32 @@ export function createId(prefix = "tok"): string {
   return `${prefix}_${Date.now().toString(36)}_${idCounter.toString(36)}`;
 }
 
-function clonePlainValue<T>(value: T): T {
+const UNSAFE_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function clonePlainValue<T>(value: T, seen = new WeakMap<object, unknown>()): T {
   if (value === null || typeof value !== "object") {
     return value;
   }
+  if (seen.has(value)) {
+    return seen.get(value) as T;
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => clonePlainValue(item)) as unknown as T;
+    const out: unknown[] = [];
+    seen.set(value, out);
+    for (const item of value) {
+      out.push(clonePlainValue(item, seen));
+    }
+    return out as unknown as T;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) {
     return value;
   }
   const out: Record<string, unknown> = {};
+  seen.set(value, out);
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = clonePlainValue(v);
+    if (UNSAFE_PROTO_KEYS.has(k)) continue;
+    out[k] = clonePlainValue(v, seen);
   }
   return out as T;
 }
@@ -203,25 +215,26 @@ export function getCursorFromTextOffset(
   textOffset: number,
 ): TokenCursor {
   const spans = getTokenSpans(tokens);
-  if (spans.length === 0 || textOffset <= 0) {
+  const safeOffset = Number.isFinite(textOffset) ? textOffset : 0;
+  if (spans.length === 0 || safeOffset <= 0) {
     return { tokenIndex: 0, offset: 0 };
   }
   for (const span of spans) {
-    if (textOffset <= span.end) {
+    if (safeOffset <= span.end) {
       if (span.token.kind === "text") {
         return {
           tokenIndex: span.index,
-          offset: Math.max(0, textOffset - span.start),
+          offset: Math.max(0, safeOffset - span.start),
         };
       }
-      if (textOffset <= span.start) {
+      if (safeOffset <= span.start) {
         return { tokenIndex: span.index, offset: 0 };
       }
-      if (textOffset >= span.end) {
+      if (safeOffset >= span.end) {
         return { tokenIndex: span.index, offset: 1 };
       }
-      const distLeft = textOffset - span.start;
-      const distRight = span.end - textOffset;
+      const distLeft = safeOffset - span.start;
+      const distRight = span.end - safeOffset;
       return {
         tokenIndex: span.index,
         offset: distLeft <= distRight ? 0 : 1,
@@ -371,6 +384,40 @@ export function insertToken(
     tokens: nextTokens,
     cursor: getCursorFromTextOffset(nextTokens, cursorOffset),
   };
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function clampDiffPrefix(prev: string, prefixLen: number): number {
+  if (
+    prefixLen > 0 &&
+    prefixLen < prev.length &&
+    isHighSurrogate(prev.charCodeAt(prefixLen - 1)) &&
+    isLowSurrogate(prev.charCodeAt(prefixLen))
+  ) {
+    return prefixLen - 1;
+  }
+  return prefixLen;
+}
+
+function clampDiffSuffix(prev: string, suffixLen: number): number {
+  const idx = prev.length - suffixLen;
+  if (
+    suffixLen > 0 &&
+    idx > 0 &&
+    idx < prev.length &&
+    isHighSurrogate(prev.charCodeAt(idx - 1)) &&
+    isLowSurrogate(prev.charCodeAt(idx))
+  ) {
+    return suffixLen - 1;
+  }
+  return suffixLen;
 }
 
 /** Remove the trailing UTF-16 character or surrogate pair before `offset`. */
@@ -624,6 +671,7 @@ export function reconcileTextChange(
     ) {
       prefixLen++;
     }
+    prefixLen = clampDiffPrefix(prevDisplay, prefixLen);
 
     let suffixLen = 0;
     const maxSuffix = Math.min(
@@ -637,6 +685,7 @@ export function reconcileTextChange(
     ) {
       suffixLen++;
     }
+    suffixLen = clampDiffSuffix(prevDisplay, suffixLen);
 
     editStart = prefixLen;
     editEnd = prevDisplay.length - suffixLen;
@@ -753,6 +802,7 @@ export function reconcileSerializedChange(
   ) {
     prefixLen++;
   }
+  prefixLen = clampDiffPrefix(prevSerialized, prefixLen);
   let suffixLen = 0;
   while (
     suffixLen < minLen - prefixLen &&
@@ -761,6 +811,7 @@ export function reconcileSerializedChange(
   ) {
     suffixLen++;
   }
+  suffixLen = clampDiffSuffix(prevSerialized, suffixLen);
 
   const editStart = prefixLen;
   const editEnd = prevSerialized.length - suffixLen;

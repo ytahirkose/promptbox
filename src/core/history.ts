@@ -125,7 +125,7 @@ export class PromptHistory {
     maxSize = 50,
     initialEntries?: readonly (string | readonly PromptToken[])[],
   ) {
-    this.maxSize = Math.max(1, maxSize);
+    this.maxSize = Number.isFinite(maxSize) ? Math.max(0, Math.floor(maxSize)) : 50;
     if (initialEntries) {
       for (const entry of initialEntries) {
         this.add(entry);
@@ -135,6 +135,10 @@ export class PromptHistory {
 
   /** Append a submitted prompt (`string` or `PromptToken[]`) and reset navigation state. */
   add(prompt: string | readonly PromptToken[]): void {
+    if (this.maxSize <= 0) {
+      this.resetNavigation();
+      return;
+    }
     const tokens = toTokenList(prompt);
     if (serializeTokens(tokens).trim().length === 0) return;
 
@@ -232,9 +236,15 @@ export class PromptHistory {
     this.draft = cloneTokens(snapshot.draft);
   }
 
-  /** Update maximum history capacity. */
+  /** Clear all recorded history entries and reset navigation state. */
+  clear(): void {
+    this.entries = [];
+    this.resetNavigation();
+  }
+
+  /** Update maximum history capacity (`0` disables history recording). */
   setMaxSize(maxSize: number): void {
-    this.maxSize = Math.max(1, maxSize);
+    this.maxSize = Number.isFinite(maxSize) ? Math.max(0, Math.floor(maxSize)) : 50;
     while (this.entries.length > this.maxSize) {
       this.entries.shift();
     }

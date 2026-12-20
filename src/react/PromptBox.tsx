@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type {
   ButtonHTMLAttributes,
@@ -19,8 +20,16 @@ import type {
   TextareaHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  createWebSpeechDictation,
+  isWebSpeechSupported,
+  type DictationAdapter,
+  type DictationError,
+  type DictationState,
+} from "../core/dictation.js";
 import { isPasteAttachment } from "../core/paste.js";
 import { getTokenDisplayText, getTokenSpans } from "../core/tokens.js";
+import { sanitizeUrl } from "../core/url.js";
 import type {
   AtomicToken,
   CaretCoordinates,
@@ -62,6 +71,25 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   }
 }
 
+const EMPTY_SUBSCRIBE = () => () => {};
+
+function getServerDictationSupported(): boolean {
+  return false;
+}
+
+function getClientWebSpeechSupported(): boolean {
+  return isWebSpeechSupported();
+}
+
+function safeFormatMetaValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 /** Access the nearest `<PromptBox>` context value. */
 export function usePromptBoxContext(): UsePromptBoxReturn {
   const ctx = useContext(PromptBoxContext);
@@ -98,11 +126,14 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       collapsePaste,
       maxUndoStack,
       maxHistory,
+      maxSentHistory,
       initialHistory,
       allowEmptySubmit,
       submitOnEnter,
       clearOnSubmit,
       allowConcurrentSubmit,
+      isStreaming,
+      onStop,
       disabled,
       readOnly,
       maxFiles,
@@ -132,11 +163,14 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       collapsePaste,
       maxUndoStack,
       maxHistory,
+      maxSentHistory,
       initialHistory,
       allowEmptySubmit,
       submitOnEnter,
       clearOnSubmit,
       allowConcurrentSubmit,
+      isStreaming,
+      onStop,
       disabled,
       readOnly,
       maxFiles,
@@ -459,23 +493,23 @@ const PromptBoxHighlightOverlay = forwardRef<
 
     const baseCursor = textarea.style.cursor;
     const setHovered = (chip: HTMLElement | null, native: MouseEvent) => {
-      if (chip === hovered) return;
+      const nextToken = chip ? findToken(chip) : null;
+      const nextChip = nextToken ? chip : null;
+      if (nextChip === hovered) return;
       const prev = hovered;
-      hovered = chip;
-      textarea.style.cursor = chip ? "pointer" : baseCursor;
+      hovered = nextChip;
+      textarea.style.cursor = nextChip ? "pointer" : baseCursor;
       if (prev) {
         prev.removeAttribute("data-hovered");
         const ev = asReactEvent(native, prev);
         onTokenHoverPropRef.current?.(null, ev);
         ctxRef.current.onTokenHover(null, ev);
       }
-      if (chip) {
-        const tok = findToken(chip);
-        if (!tok) return;
-        chip.setAttribute("data-hovered", "true");
-        const ev = asReactEvent(native, chip);
-        onTokenHoverPropRef.current?.(tok, ev);
-        ctxRef.current.onTokenHover(tok, ev);
+      if (nextChip && nextToken) {
+        nextChip.setAttribute("data-hovered", "true");
+        const ev = asReactEvent(native, nextChip);
+        onTokenHoverPropRef.current?.(nextToken, ev);
+        ctxRef.current.onTokenHover(nextToken, ev);
       }
     };
 
@@ -792,11 +826,13 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
       if (!isOpen || triggerItems.length === 0) return;
       const container = popoverRef.current;
       const activeId = ctx.getOptionId(activeItemIndex);
+      const ownerDoc =
+        ctx.inputRef.current?.ownerDocument ??
+        (typeof document !== "undefined" ? document : null);
       const optionEl =
         container?.querySelector<HTMLElement>(`[id="${activeId}"]`) ??
-        (typeof document !== "undefined"
-          ? document.getElementById(activeId)
-          : null);
+        ownerDoc?.getElementById(activeId) ??
+        null;
       if (optionEl && typeof optionEl.scrollIntoView === "function") {
         optionEl.scrollIntoView({ block: "nearest" });
       }
@@ -1043,11 +1079,16 @@ const PromptBoxAttachments = forwardRef<
           );
         }
 
+        const safePreviewUrl = sanitizeUrl(att.previewUrl, {
+          allowBlob: true,
+          imageOnlyData: true,
+          allowRelative: true,
+        });
         return (
           <span key={att.id} data-token-kind="attachment">
-            {att.previewUrl ? (
+            {safePreviewUrl ? (
               <img
-                src={att.previewUrl}
+                src={safePreviewUrl}
                 alt={att.name}
                 data-attachment-preview="true"
               />
@@ -1355,7 +1396,7 @@ export const PromptBoxTokenPreview = forwardRef<
             {extraMetaEntries.map(([k, v]) => (
               <div key={k}>
                 <span style={unstyled ? undefined : { color: "#94a3b8" }}>{k}: </span>
-                <code>{typeof v === "string" ? v : JSON.stringify(v)}</code>
+                <code>{safeFormatMetaValue(v)}</code>
               </div>
             ))}
           </div>
@@ -1447,6 +1488,304 @@ export const PromptBoxTokenPreview = forwardRef<
   return cardEl;
 });
 
+export interface PromptBoxStopButtonProps
+  extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** Hide the button completely (render `null`) when `isStreaming` is `false` (default: `false`). */
+  hideWhenIdle?: boolean;
+}
+
+/** Accessible stop control invoking `onStop` while `isStreaming` is `true`. */
+export const PromptBoxStopButton = forwardRef<
+  HTMLButtonElement,
+  PromptBoxStopButtonProps
+>(function PromptBoxStopButton(
+  { hideWhenIdle = false, disabled, onClick, children, "aria-label": ariaLabel, ...rest },
+  ref,
+) {
+  const ctx = usePromptBoxContext();
+  const isStreaming = ctx.state.isStreaming;
+  if (hideWhenIdle && !isStreaming) {
+    return null;
+  }
+  const isDisabled = disabled ?? (!isStreaming || ctx.state.disabled);
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={ariaLabel ?? "Stop generating"}
+      disabled={isDisabled}
+      data-promptbox-stop="true"
+      data-streaming={isStreaming ? "true" : "false"}
+      onClick={(e) => {
+        if (!isDisabled) {
+          ctx.stop();
+        }
+        onClick?.(e);
+      }}
+      {...rest}
+    >
+      {children ?? "Stop"}
+    </button>
+  );
+});
+
+export interface PromptBoxVoiceButtonRenderProps {
+  isListening: boolean;
+  isSupported: boolean;
+  state: DictationState;
+  interimTranscript: string;
+  error: DictationError | null;
+  start: () => boolean;
+  stop: () => void;
+  abort: () => void;
+  toggle: () => void;
+}
+
+export interface PromptBoxVoiceButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  /** Optional custom `DictationAdapter` (defaults to Web Speech API). */
+  adapter?: DictationAdapter;
+  /** BCP-47 language tag for the default Web Speech adapter (e.g. `"en-US"`). */
+  lang?: string;
+  /** Keep recognizing across pauses until stopped (default: `true`). */
+  continuous?: boolean;
+  /** Emit interim transcripts while speaking (default: `true`). */
+  interimResults?: boolean;
+  /** Insert a separating leading space before appended transcripts (default: `true`). */
+  insertLeadingSpace?: boolean;
+  /** Fired with live interim transcript text (without mutating editor tokens). */
+  onInterimTranscript?: (transcript: string) => void;
+  /** Fired after a finalized transcript segment is inserted at the caret. */
+  onTranscript?: (transcript: string) => void;
+  /** Fired when dictation reports an error. */
+  onDictationError?: (error: DictationError) => void;
+  children?: ReactNode | ((props: PromptBoxVoiceButtonRenderProps) => ReactNode);
+}
+
+/** Accessible zero-dependency voice dictation toggle button. */
+export const PromptBoxVoiceButton = forwardRef<
+  HTMLButtonElement,
+  PromptBoxVoiceButtonProps
+>(function PromptBoxVoiceButton(
+  {
+    adapter: externalAdapter,
+    lang,
+    continuous = true,
+    interimResults = true,
+    insertLeadingSpace = true,
+    onInterimTranscript,
+    onTranscript,
+    onDictationError,
+    disabled,
+    onClick,
+    children,
+    "aria-label": ariaLabel,
+    ...rest
+  },
+  ref,
+) {
+  const ctx = usePromptBoxContext();
+  const [dictationState, setDictationState] = useState<DictationState>("idle");
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [error, setError] = useState<DictationError | null>(null);
+
+  const webSpeechSupported = useSyncExternalStore(
+    EMPTY_SUBSCRIBE,
+    getClientWebSpeechSupported,
+    getServerDictationSupported,
+  );
+
+  const defaultAdapterRef = useRef<DictationAdapter | null>(null);
+  const adapterConfigRef = useRef({ lang, continuous, interimResults });
+
+  const getActiveAdapter = useCallback((): DictationAdapter => {
+    if (externalAdapter) return externalAdapter;
+    const prevCfg = adapterConfigRef.current;
+    if (
+      !defaultAdapterRef.current ||
+      prevCfg.lang !== lang ||
+      prevCfg.continuous !== continuous ||
+      prevCfg.interimResults !== interimResults
+    ) {
+      defaultAdapterRef.current?.abort();
+      adapterConfigRef.current = { lang, continuous, interimResults };
+      defaultAdapterRef.current = createWebSpeechDictation({
+        lang,
+        continuous,
+        interimResults,
+      });
+    }
+    return defaultAdapterRef.current;
+  }, [externalAdapter, lang, continuous, interimResults]);
+
+  const mountedRef = useRef(true);
+  const ctxRef = useRef(ctx);
+  const insertLeadingSpaceRef = useRef(insertLeadingSpace);
+  const onInterimRef = useRef(onInterimTranscript);
+  const onTranscriptRef = useRef(onTranscript);
+  const onErrorRef = useRef(onDictationError);
+  useIsomorphicLayoutEffect(() => {
+    ctxRef.current = ctx;
+    insertLeadingSpaceRef.current = insertLeadingSpace;
+    onInterimRef.current = onInterimTranscript;
+    onTranscriptRef.current = onTranscript;
+    onErrorRef.current = onDictationError;
+  });
+
+  const activeAdapterRef = useRef<DictationAdapter | null>(null);
+
+  const stop = useCallback(() => {
+    const target = activeAdapterRef.current ?? externalAdapter ?? defaultAdapterRef.current;
+    target?.stop();
+  }, [externalAdapter]);
+
+  const abort = useCallback(() => {
+    const target = activeAdapterRef.current ?? externalAdapter ?? defaultAdapterRef.current;
+    activeAdapterRef.current = null;
+    target?.abort();
+    if (mountedRef.current) {
+      setInterimTranscript("");
+      setDictationState("idle");
+    }
+  }, [externalAdapter]);
+
+  const start = useCallback((): boolean => {
+    const currentCtx = ctxRef.current;
+    if (
+      currentCtx.state.disabled ||
+      currentCtx.state.readOnly ||
+      currentCtx.state.isStreaming
+    ) {
+      return false;
+    }
+    const adapter = getActiveAdapter();
+    if (!adapter.isSupported) {
+      return false;
+    }
+    setError(null);
+    activeAdapterRef.current = adapter;
+    const started = adapter.start({
+      onStateChange: (next) => {
+        if (!mountedRef.current) return;
+        setDictationState(next);
+        if (next === "idle") {
+          setInterimTranscript("");
+          activeAdapterRef.current = null;
+        }
+      },
+      onInterim: (text) => {
+        if (!mountedRef.current) return;
+        setInterimTranscript(text);
+        onInterimRef.current?.(text);
+      },
+      onFinal: (rawText) => {
+        if (!mountedRef.current) return;
+        const normalized = rawText.trim();
+        if (!normalized) return;
+        const latestCtx = ctxRef.current;
+        const snap = latestCtx.engine.getSnapshot();
+        if (snap.disabled || snap.readOnly) return;
+        const before = snap.displayText.slice(0, snap.cursorOffset);
+        const needsSpace =
+          insertLeadingSpaceRef.current && before.length > 0 && !/\s$/.test(before);
+        const chunk = needsSpace ? ` ${normalized}` : normalized;
+        latestCtx.engine.insertText(chunk);
+        setInterimTranscript("");
+        onInterimRef.current?.("");
+        onTranscriptRef.current?.(normalized);
+      },
+      onError: (err) => {
+        if (!mountedRef.current) return;
+        setError(err);
+        setInterimTranscript("");
+        onErrorRef.current?.(err);
+      },
+    });
+    if (!started) {
+      activeAdapterRef.current = null;
+    }
+    return started;
+  }, [getActiveAdapter]);
+
+  const isListening = dictationState === "listening";
+  const isSupported = externalAdapter ? externalAdapter.isSupported : webSpeechSupported;
+  const isDisabled =
+    disabled ??
+    (!isSupported || ctx.state.disabled || ctx.state.readOnly || ctx.state.isStreaming);
+
+  const toggle = useCallback(() => {
+    if (isListening) {
+      stop();
+    } else {
+      start();
+    }
+  }, [isListening, start, stop]);
+
+  // Abort active session if composer becomes disabled, readOnly, or streaming.
+  useEffect(() => {
+    if (
+      (ctx.state.disabled || ctx.state.readOnly || ctx.state.isStreaming) &&
+      dictationState === "listening"
+    ) {
+      abort();
+    }
+  }, [ctx.state.disabled, ctx.state.readOnly, ctx.state.isStreaming, dictationState, abort]);
+
+  // Clean up active dictation session and listeners on unmount or adapter swap.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeAdapterRef.current?.abort();
+      activeAdapterRef.current = null;
+      defaultAdapterRef.current?.abort();
+    };
+  }, [externalAdapter]);
+
+  const resolvedLabel =
+    ariaLabel ?? (isListening ? "Stop voice dictation" : "Start voice dictation");
+
+  const body =
+    typeof children === "function"
+      ? children({
+          isListening,
+          isSupported,
+          state: dictationState,
+          interimTranscript,
+          error,
+          start,
+          stop,
+          abort,
+          toggle,
+        })
+      : (children ?? (isListening ? "Stop dictation" : "Voice"));
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={resolvedLabel}
+      aria-pressed={isListening}
+      disabled={isDisabled}
+      data-promptbox-voice="true"
+      data-state={dictationState}
+      data-listening={isListening ? "true" : "false"}
+      data-supported={isSupported ? "true" : "false"}
+      data-interim={interimTranscript || undefined}
+      onClick={(e) => {
+        if (!isDisabled) {
+          toggle();
+        }
+        onClick?.(e);
+      }}
+      {...rest}
+    >
+      {body}
+    </button>
+  );
+});
+
 /** Headless compound AI prompt composer components. */
 export const PromptBox = Object.assign(PromptBoxRoot, {
   Input: PromptBoxInput,
@@ -1456,4 +1795,6 @@ export const PromptBox = Object.assign(PromptBoxRoot, {
   Attachments: PromptBoxAttachments,
   Chip: PromptBoxChip,
   TokenPreview: PromptBoxTokenPreview,
+  StopButton: PromptBoxStopButton,
+  VoiceButton: PromptBoxVoiceButton,
 });

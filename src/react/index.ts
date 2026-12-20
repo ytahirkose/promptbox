@@ -2,7 +2,9 @@
 
 export {
   PromptBox,
+  PromptBoxStopButton,
   PromptBoxTokenPreview,
+  PromptBoxVoiceButton,
   usePromptBoxContext,
 } from "./PromptBox.js";
 export type {
@@ -14,9 +16,12 @@ export type {
   PromptBoxPopoverProps,
   PromptBoxPopoverRenderProps,
   PromptBoxProps,
+  PromptBoxStopButtonProps,
   PromptBoxTokenPreviewHelpers,
   PromptBoxTokenPreviewProps,
   PromptBoxTriggerProps,
+  PromptBoxVoiceButtonProps,
+  PromptBoxVoiceButtonRenderProps,
 } from "./PromptBox.js";
 export { usePromptBox } from "./usePromptBox.js";
 export type { UsePromptBoxOptions, UsePromptBoxReturn } from "./usePromptBox.js";

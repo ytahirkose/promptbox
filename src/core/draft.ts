@@ -72,9 +72,29 @@ export interface StorageDraftAdapterOptions extends DraftSerializeOptions {
 }
 
 const VALID_PASTE_KINDS = new Set<PasteKind>(["JSON", "Code", "Log", "Pasted text"]);
+const UNSAFE_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeJsonValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(sanitizeJsonValue);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (UNSAFE_PROTO_KEYS.has(k)) continue;
+    out[k] = sanitizeJsonValue(v);
+  }
+  return out;
+}
+
+function sanitizeRecord(raw: Record<string, unknown>): Record<string, unknown> {
+  return sanitizeJsonValue(raw) as Record<string, unknown>;
 }
 
 function isValidPasteKind(value: unknown): value is PasteKind {
@@ -164,8 +184,8 @@ function sanitizeDeserializedToken(raw: unknown): PromptToken | null {
       trigger: raw.trigger,
       value: raw.value,
       label: raw.label,
-      ...(isPlainRecord(raw.meta) ? { meta: { ...raw.meta } } : {}),
-      ...(isPlainRecord(raw.data) ? { data: { ...raw.data } } : {}),
+      ...(isPlainRecord(raw.meta) ? { meta: sanitizeRecord(raw.meta) } : {}),
+      ...(isPlainRecord(raw.data) ? { data: sanitizeRecord(raw.data) } : {}),
     };
   }
 
@@ -193,7 +213,7 @@ function sanitizeDeserializedToken(raw: unknown): PromptToken | null {
       lines,
       chars,
       label: raw.label,
-      ...(isPlainRecord(raw.data) ? { data: { ...raw.data } } : {}),
+      ...(isPlainRecord(raw.data) ? { data: sanitizeRecord(raw.data) } : {}),
     };
   }
 

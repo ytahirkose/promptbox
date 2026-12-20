@@ -37,11 +37,19 @@ const CODE_SIGNALS = [
   /\b(const|let|var|function|async|class|interface|type|enum)\s+\w+/,
   /\b(def|fn|pub fn|func|package|struct|impl)\s+\w+/,
   /=>\s*[{(]?/,
-  /;\s*$/m,
+  /;[ \t]*$/m,
   /^\s*<\/?[a-zA-Z][\w.-]*(?:\s|>)/m,
-  /\bSELECT\b[\s\S]+\bFROM\b/i,
   /#include\s+[<"]/,
 ];
+
+const SQL_SELECT_RE = /\bSELECT\b/i;
+const SQL_FROM_RE = /\bFROM\b/i;
+
+function hasSqlSelectFrom(text: string): boolean {
+  const selectMatch = SQL_SELECT_RE.exec(text);
+  if (!selectMatch) return false;
+  return SQL_FROM_RE.test(text.slice(selectMatch.index + selectMatch[0].length));
+}
 
 /** Type guard checking if a `PromptAttachment` is a collapsed `PasteAttachment`. */
 export function isPasteAttachment(
@@ -117,6 +125,7 @@ export function classifyPasteKind(text: string): PasteKind {
   for (const pattern of CODE_SIGNALS) {
     if (pattern.test(trimmed)) codeHits++;
   }
+  if (hasSqlSelectFrom(trimmed)) codeHits++;
   if (codeHits >= 2) {
     return "Code";
   }
@@ -216,18 +225,21 @@ export function extractFilesFromClipboard(
   const canCreateUrl =
     typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
 
-  return collected.map((file) => ({
-    id: createId("att"),
-    kind: "file" as const,
-    name: file.name || "attachment",
-    type: file.type || "application/octet-stream",
-    size: file.size,
-    file,
-    previewUrl:
-      canCreateUrl && file.type.startsWith("image/")
-        ? URL.createObjectURL(file)
-        : undefined,
-  }));
+  return collected.map((file) => {
+    const type = file.type || "application/octet-stream";
+    return {
+      id: createId("att"),
+      kind: "file" as const,
+      name: file.name || "attachment",
+      type,
+      size: file.size,
+      file,
+      previewUrl:
+        canCreateUrl && type.startsWith("image/")
+          ? URL.createObjectURL(file)
+          : undefined,
+    };
+  });
 }
 
 const IMAGE_FILENAME_RE =

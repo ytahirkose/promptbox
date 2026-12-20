@@ -1,7 +1,7 @@
 {
   "name": "promptbox",
-  "version": "1.3.0",
-  "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, HighlightOverlay, IME safety, and undo/redo. Zero TipTap, zero Lexical.",
+  "version": "1.4.0",
+  "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, HighlightOverlay, voice dictation, multimodal AI SDK serializers, streaming/stop ergonomics, IME safety, and undo/redo.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -36,6 +36,7 @@
     "CHANGELOG.md",
     "LICENSE",
     "AGENTS.md",
+    "SECURITY.md",
     "llms.txt",
     "llms-full.txt",
     "registry",
@@ -62,7 +63,14 @@
     "react",
     "typescript",
     "zero-dependencies",
-    "ime"
+    "ime",
+    "voice-dictation",
+    "speech-recognition",
+    "vercel-ai-sdk",
+    "openai",
+    "anthropic",
+    "multimodal",
+    "streaming"
   ],
   "author": {
     "name": "Yasar Tahir Kose",

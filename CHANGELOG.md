@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+### Added
+- **Shell-style sent-prompt history**: Added `maxSentHistory` option (`0` disables recording, takes precedence over `maxHistory`), `recallPreviousPrompt()`, `recallNextPrompt()`, and `getSentHistory()` on `PromptEngine` and `usePromptBox`, plus `PromptHistory.clear()`. Preserves structured drafts when stepping up and restores them when stepping back down past the newest sent entry, respecting `clear()`, multiline caret position, open popovers, and IME composition.
+- **Zero-dependency voice dictation (`src/core/dictation.ts`)**: Exported `DictationAdapter`, `DictationCallbacks`, `DictationError`, `DictationState`, `WebSpeechDictationOptions`, minimal Web Speech interfaces, `isWebSpeechSupported()`, and `createWebSpeechDictation()` with SSR safety, duplicate-start guard, interim/final separation, and full listener detachment on `stop()`, `abort()`, and `onend`.
+- **`<PromptBox.VoiceButton />`** (`PromptBoxVoiceButton`): Accessible (`aria-pressed`, `aria-label`, SSR hydration-safe `isSupported` check) dictation button supporting custom `DictationAdapter`s, interim preview (`data-interim`, `onInterimTranscript`, render prop), non-clobbering undoable caret insertion, and auto-abort on unmount or when `disabled`/`readOnly`/`isStreaming` becomes `true`.
+- **AI SDK multimodal serializers (`src/core/serializers.ts`)**: Exported `toVercelAIMessage()`, `toOpenAIContentParts()`, `toAnthropicContentBlocks()`, and their TypeScript types. Never mutates input payloads, supports `includeContext`, `resolveAttachmentUrl`, `allowBlobUrls` (default `false`), `onUnsafeUrl` (`"omit" | "placeholder" | "throw"`), `includeFilePlaceholders`, `imageDetail`, and `includeSeparatePastes`.
+- **Streaming / stop ergonomics**: Added `isStreaming?: boolean` and `onStop?: () => void` on `PromptBoxOptions`, `isStreaming: boolean` on `PromptEngineState`, `data-streaming` on root, `engine.stop()` / `ctx.stop()`, double-submit guarding on `Enter`/`submit()` while streaming, `Escape` stop (after closing any open popover or token preview), and **`<PromptBox.StopButton />`** (`PromptBoxStopButton`, with `hideWhenIdle`).
+- **URL allowlist utility (`src/core/url.ts`)**: Exported `sanitizeUrl()` and `SanitizeUrlOptions` rejecting `javascript:`, `vbscript:`, `file:`, `data:text/html`, `data:application/xhtml+xml`, `data:image/svg+xml`, and ASCII control-character obfuscation (e.g. `java\tscript:`).
+- Added `SECURITY.md` to published `package.json` `files` and refreshed `llms.txt`, `llms-full.txt`, `AGENTS.md`, `SECURITY.md`, `skills/promptbox/SKILL.md`, `README.md` (with competitor comparison table vs `assistant-ui` and Vercel AI Elements), and `demo/index.html`.
+
+### Fixed
+- **Prototype pollution & circular-reference safety (`src/core/tokens.ts`, `src/core/draft.ts`)**: `cloneTokens()` now strips `__proto__`, `constructor`, and `prototype` keys and tracks visited objects with a `WeakMap`; `deserializeDraft()` recursively sanitizes `meta` and `data` records.
+- **Unsafe image preview URL hardening (`src/react/PromptBox.tsx`)**: `<PromptBox.Attachments>` validates `previewUrl` via `sanitizeUrl()` (allowing `blob:`, `http:`, `https:`, safe raster `data:image/*`, and single-slash/dot-relative URLs while omitting dangerous schemes).
+- **ReDoS hardening (`src/core/paste.ts`)**: Replaced SQL `/\bSELECT\b[\s\S]+\bFROM\b/i` with linear O(n) `exec` + `slice` matching and tightened `/;\s*$/m` to `/;[ \t]*$/m`. Guarded undefined `file.type` in `extractFilesFromClipboard()`.
+- **UTF-16 surrogate pair integrity (`src/core/tokens.ts`)**: Prevented `reconcileTextChange()` and `reconcileSerializedChange()` prefix/suffix diffs from splitting surrogate pairs (e.g. `😀` vs `😎`). Guarded `NaN`/`Infinity` in `getCursorFromTextOffset()`.
+- **Fuzzy ranking bug (`src/core/triggers.ts`)**: Fixed `fuzzyFilterItems` so `valueScore` only replaces `bestScore` when `valueScore - 10 > bestScore`.
+- **Engine edge cases (`src/core/engine.ts`)**: Reset history navigation on `removeToken()` and inline `expandPaste()`; swap reversed `selectionRange` (`start > end`) on `paste()`; guard non-array trigger provider responses and negative `maxResults`; clear `abortController` on settle; avoid clobbering concurrent submit history on failure; support `maxSentHistory: 0`.
+- **React & iframe edge cases (`src/react/PromptBox.tsx`, `src/react/usePromptBox.ts`)**: Fixed stuck `pointer` cursor in `HighlightOverlay` when hovering a stale chip; used `ownerDocument.getElementById` in `PromptBoxPopover` `scrollIntoView`; safely formatted circular/`BigInt` metadata in `TokenPreview`; handled `DOMStringList` drag types without `.includes`; replaced fallback selector escaping in `inspectToken` with attribute scan when `CSS.escape` is absent; guarded `\r|\n` on `ArrowUp`/`ArrowDown`.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added

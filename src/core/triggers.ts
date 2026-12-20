@@ -150,7 +150,7 @@ export function fuzzyFilterItems(
     let bestScore = scoreCandidate(item.label, trimmed);
 
     const valueScore = scoreCandidate(item.value, trimmed);
-    if (valueScore > bestScore) {
+    if (valueScore - 10 > bestScore) {
       bestScore = valueScore - 10;
     }
 

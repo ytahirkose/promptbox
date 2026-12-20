@@ -85,6 +85,7 @@ export interface UsePromptBoxReturn {
     "data-disabled": "true" | "false";
     "data-readonly": "true" | "false";
     "data-submitting": "true" | "false";
+    "data-streaming": "true" | "false";
   };
   getInputProps: <T extends TextareaHTMLAttributes<HTMLTextAreaElement>>(
     props?: T & { ref?: InputRefProp },
@@ -93,9 +94,13 @@ export interface UsePromptBoxReturn {
     value: string;
   };
   submit: () => PromptSubmitPayload | null;
+  stop: () => boolean;
   clear: (options?: { clearAttachments?: boolean }) => void;
   undo: () => boolean;
   redo: () => boolean;
+  recallPreviousPrompt: () => boolean;
+  recallNextPrompt: () => boolean;
+  getSentHistory: () => readonly string[];
   removeToken: (tokenId: string) => void;
   expandPaste: (tokenId: string) => void;
   removeAttachment: (id: string) => void;
@@ -305,13 +310,18 @@ export function usePromptBox(
         "data-submitting": (state.isSubmitting ? "true" : "false") as
           | "true"
           | "false",
+        "data-streaming": (state.isStreaming ? "true" : "false") as
+          | "true"
+          | "false",
         "aria-disabled": state.disabled || userProps?.["aria-disabled"],
         onDragOver: (e: DragEvent<HTMLDivElement>) => {
-          if (
-            !state.disabled &&
-            !state.readOnly &&
-            e.dataTransfer?.types?.includes("Files")
-          ) {
+          const types = e.dataTransfer?.types;
+          const hasFiles = types
+            ? typeof types.includes === "function"
+              ? types.includes("Files")
+              : Array.from(types).includes("Files")
+            : false;
+          if (!state.disabled && !state.readOnly && hasFiles) {
             e.preventDefault();
             setIsDragging(true);
           }
@@ -342,6 +352,7 @@ export function usePromptBox(
         "data-disabled": "true" | "false";
         "data-readonly": "true" | "false";
         "data-submitting": "true" | "false";
+        "data-streaming": "true" | "false";
       };
     },
     [
@@ -350,6 +361,7 @@ export function usePromptBox(
       state.activeTrigger,
       state.disabled,
       state.isEmpty,
+      state.isStreaming,
       state.isSubmitting,
       state.readOnly,
     ],
@@ -523,6 +535,11 @@ export function usePromptBox(
             e.preventDefault();
             setActivePreviewToken(null);
             return;
+          } else if (e.key === "Escape" && state.isStreaming) {
+            if (engine.stop()) {
+              e.preventDefault();
+              return;
+            }
           }
 
           if (
@@ -546,14 +563,14 @@ export function usePromptBox(
           ) {
             if (e.key === "ArrowUp") {
               const before = state.displayText.slice(0, selStart);
-              if (!before.includes("\n") && engine.historyUp()) {
+              if (!/[\r\n]/.test(before) && engine.recallPreviousPrompt()) {
                 e.preventDefault();
                 return;
               }
             }
             if (e.key === "ArrowDown") {
               const after = state.displayText.slice(selEnd);
-              if (!after.includes("\n") && engine.historyDown()) {
+              if (!/[\r\n]/.test(after) && engine.recallNextPrompt()) {
                 e.preventDefault();
                 return;
               }
@@ -632,6 +649,7 @@ export function usePromptBox(
       state.cursorOffset,
       state.disabled,
       state.displayText,
+      state.isStreaming,
       state.readOnly,
       state.tokens,
       state.triggerItems,
@@ -639,12 +657,19 @@ export function usePromptBox(
   );
 
   const submit = useCallback(() => engine.submit(), [engine]);
+  const stop = useCallback(() => engine.stop(), [engine]);
   const clear = useCallback(
     (opts?: { clearAttachments?: boolean }) => engine.clear(opts),
     [engine],
   );
   const undo = useCallback(() => engine.undo(), [engine]);
   const redo = useCallback(() => engine.redo(), [engine]);
+  const recallPreviousPrompt = useCallback(
+    () => engine.recallPreviousPrompt(),
+    [engine],
+  );
+  const recallNextPrompt = useCallback(() => engine.recallNextPrompt(), [engine]);
+  const getSentHistory = useCallback(() => engine.getSentHistory(), [engine]);
   const removeToken = useCallback((id: string) => engine.removeToken(id), [engine]);
   const expandPaste = useCallback((id: string) => engine.expandPaste(id), [engine]);
   const removeAttachment = useCallback(
@@ -684,11 +709,16 @@ export function usePromptBox(
           inputRef.current?.ownerDocument ??
           (typeof document !== "undefined" ? document : null);
         if (ownerDoc) {
-          const selector =
-            typeof CSS !== "undefined" && typeof CSS.escape === "function"
-              ? `[data-promptbox-token-id="${CSS.escape(token.id)}"]`
-              : `[data-promptbox-token-id="${token.id.replace(/"/g, '\\"')}"]`;
-          domRect = ownerDoc.querySelector(selector)?.getBoundingClientRect();
+          if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+            domRect = ownerDoc
+              .querySelector(`[data-promptbox-token-id="${CSS.escape(token.id)}"]`)
+              ?.getBoundingClientRect();
+          } else {
+            const matched = Array.from(
+              ownerDoc.querySelectorAll("[data-promptbox-token-id]"),
+            ).find((el) => el.getAttribute("data-promptbox-token-id") === token.id);
+            domRect = matched?.getBoundingClientRect();
+          }
         }
         if (domRect) {
           resolvedRect = {
@@ -749,9 +779,13 @@ export function usePromptBox(
     getRootProps,
     getInputProps,
     submit,
+    stop,
     clear,
     undo,
     redo,
+    recallPreviousPrompt,
+    recallNextPrompt,
+    getSentHistory,
     removeToken,
     expandPaste,
     removeAttachment,
