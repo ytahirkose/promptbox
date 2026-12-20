@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.3.0** — zero-dependency headless AI prompt composer (`~13 KB` min+gzip core / `~20 KB` min+gzip with React 18/19 bindings).
+Complete guide for **`promptbox` v1.4.0** — zero-dependency headless AI prompt composer (`~15.9 KB` min+gzip core / `~23.4 KB` min+gzip with React 18/19 bindings).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.3.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~13 KB core / ~20 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~15.9 KB core / ~23.4 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -19,7 +19,10 @@ Complete guide for **`promptbox` v1.3.0** — zero-dependency headless AI prompt
 | Smart Paste-Collapse (`tray` & `inline`) | No | No | Custom plugin | **Built-in (`JSON`/`Code`/`Log`)** |
 | IME / CJK Enter safety (JA/ZH/KO) | Manual | Notoriously buggy | Partial | **Built-in (4-layer guard)** |
 | `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
-| `ArrowUp`/`ArrowDown` history + draft | Manual | Manual | Manual | **Built-in (preserves chips)** |
+| `ArrowUp`/`ArrowDown` history + draft | Manual | Manual | Manual | **Built-in (`maxSentHistory`, preserves chips)** |
+| Voice dictation (`Web Speech`) | Manual | Manual | Plugin | **Built-in (`createWebSpeechDictation`, `<PromptBox.VoiceButton />`)** |
+| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`)** |
+| Streaming / Stop ergonomics | Manual | Manual | Manual | **Built-in (`isStreaming`, `onStop`, `<PromptBox.StopButton />`)** |
 | Failed async `onSubmit` rollback | Manual | Manual | Manual | **Built-in (`isSubmitting` + restore)** |
 | Email / URL non-trigger (`a@b.com`) | Manual regex | Manual | Plugin config | **Built-in boundary check** |
 | React 18/19 + `<StrictMode>` + SSR | Yes | Hydration mismatches | Heavy setup | **Yes (`useSyncExternalStore`)** |
