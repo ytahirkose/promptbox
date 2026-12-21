@@ -222,10 +222,31 @@ export function extractFilesFromClipboard(
     }
   }
 
+  return createFileAttachments(collected);
+}
+
+/**
+ * Convert browser `File` objects (e.g. from `<input type="file">`'s `FileList`,
+ * a drop event, or `showOpenFilePicker`) into `FileAttachment`s ready for
+ * `engine.addAttachments()`. Images get a `blob:` `previewUrl` when
+ * `URL.createObjectURL` exists. Safe to call during SSR (returns `[]` for `null`).
+ *
+ * @example
+ * ```ts
+ * input.onchange = () => engine.addAttachments(createFileAttachments(input.files));
+ * ```
+ */
+export function createFileAttachments(
+  files: Iterable<File> | ArrayLike<File> | null | undefined,
+): FileAttachment[] {
+  if (!files) return [];
+  const list = Array.from(files as ArrayLike<File>).filter(
+    (file): file is File => Boolean(file),
+  );
   const canCreateUrl =
     typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
 
-  return collected.map((file) => {
+  return list.map((file) => {
     const type = file.type || "application/octet-stream";
     return {
       id: createId("att"),

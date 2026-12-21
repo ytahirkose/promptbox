@@ -45,6 +45,7 @@ export {
 export {
   analyzePaste,
   classifyPasteKind,
+  createFileAttachments,
   extractFilesFromClipboard,
   isFileAttachment,
   isPasteAttachment,
@@ -59,9 +60,17 @@ export {
   type AttachmentValidationOptions,
 } from "./core/paste.js";
 export {
+  readAttachmentsAsDataUrls,
+  readFileAsDataUrl,
   toAnthropicContentBlocks,
   toOpenAIContentParts,
   toVercelAIMessage,
+  toVercelAIUIMessage,
+  type ReadAttachmentsAsDataUrlsOptions,
+  type VercelAIUIFilePart,
+  type VercelAIUIMessage,
+  type VercelAIUIMessagePart,
+  type VercelAIUITextPart,
   type AnthropicContentBlock,
   type AnthropicDocumentBlock,
   type AnthropicImageBlock,
@@ -126,6 +135,7 @@ export type {
   PromptSubmitPayload,
   PromptToken,
   RejectedFile,
+  SubmitMode,
   TextToken,
   TokenCursor,
   TokenKind,

@@ -51,7 +51,7 @@ export function cloneToken(token: PromptToken): PromptToken {
   }
   return {
     ...token,
-    meta: token.meta ? clonePlainValue(token.meta) : undefined,
+    ...(token.meta ? { meta: clonePlainValue(token.meta) } : {}),
     ...(token.data ? { data: clonePlainValue(token.data) } : {}),
   };
 }

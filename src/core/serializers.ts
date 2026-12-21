@@ -38,7 +38,8 @@ export interface PromptSerializerOptions {
   includeContext?: boolean | ((prompt: PromptSerializerInput) => string | null | undefined);
   /**
    * Custom URL or data-URI resolver for a `FileAttachment`.
-   * Defaults to `file.previewUrl`, then string `file.meta?.url`.
+   * Defaults to `file.dataUrl` (see `readAttachmentsAsDataUrls`), then
+   * `file.previewUrl`, then string `file.meta?.url`.
    */
   resolveAttachmentUrl?: (file: FileAttachment) => string | undefined;
   /**
@@ -78,6 +79,9 @@ export interface VercelAITextPart {
 export interface VercelAIImagePart {
   type: "image";
   image: string;
+  /** IANA media type (AI SDK 5+ field name). */
+  mediaType?: string;
+  /** Same value as `mediaType`, kept for AI SDK 4 (`mimeType`) compatibility. */
   mimeType?: string;
 }
 
@@ -85,6 +89,9 @@ export interface VercelAIImagePart {
 export interface VercelAIFilePart {
   type: "file";
   data: string;
+  /** IANA media type (required by AI SDK 5+). */
+  mediaType: string;
+  /** Same value as `mediaType`, kept for AI SDK 4 (`mimeType`) compatibility. */
   mimeType: string;
   filename?: string;
 }
@@ -211,6 +218,7 @@ function resolveFileUrl(
 ): ResolvedUrlResult {
   const candidate =
     options.resolveAttachmentUrl?.(file) ??
+    file.dataUrl ??
     file.previewUrl ??
     (typeof file.meta?.url === "string" ? file.meta.url : undefined);
 
@@ -300,7 +308,8 @@ function getSeparatePastes(
 }
 
 /**
- * Serialize a `PromptSubmitPayload` into a Vercel AI SDK multimodal message
+ * Serialize a `PromptSubmitPayload` into a Vercel AI SDK **model** message
+ * (`ModelMessage` / `CoreMessage`, for `streamText({ messages })` on the server)
  * without mutating the input object. Unsafe URLs (`javascript:`, `vbscript:`,
  * `data:text/html`, `data:image/svg+xml`) are rejected cleanly.
  */
@@ -339,17 +348,19 @@ export function toVercelAIMessage(
       continue;
     }
 
+    const mediaType = getFileMimeType(att);
     if (resolved.isImage) {
       content.push({
         type: "image",
         image: resolved.url,
-        ...(att.type ? { mimeType: getFileMimeType(att) } : {}),
+        ...(att.type ? { mediaType, mimeType: mediaType } : {}),
       });
     } else {
       content.push({
         type: "file",
         data: resolved.url,
-        mimeType: getFileMimeType(att),
+        mediaType,
+        mimeType: mediaType,
         filename: att.name,
       });
     }
@@ -541,4 +552,171 @@ export function toAnthropicContentBlocks(
   }
 
   return blocks;
+}
+
+/** Text part of a Vercel AI SDK UI message (`UIMessage["parts"]`). */
+export interface VercelAIUITextPart {
+  type: "text";
+  text: string;
+}
+
+/** File part of a Vercel AI SDK UI message (`FileUIPart`: `url` is an `https:` or `data:` URL). */
+export interface VercelAIUIFilePart {
+  type: "file";
+  mediaType: string;
+  filename?: string;
+  url: string;
+}
+
+/** Union of UI message parts emitted by `toVercelAIUIMessage`. */
+export type VercelAIUIMessagePart = VercelAIUITextPart | VercelAIUIFilePart;
+
+/**
+ * Vercel AI SDK 5+ UI message shape (`CreateUIMessage`) accepted by
+ * `useChat().sendMessage(message)`.
+ */
+export interface VercelAIUIMessage {
+  role: "user" | "assistant" | "system";
+  parts: VercelAIUIMessagePart[];
+}
+
+/**
+ * Serialize a `PromptSubmitPayload` into a Vercel AI SDK 5+ **UI** message for
+ * `useChat().sendMessage()`. Text (with collapsed pastes expanded) becomes a
+ * `text` part; file attachments with a safe `https:`/`data:` URL become
+ * `FileUIPart`s (`{ type: "file", mediaType, filename, url }`).
+ *
+ * Browser-local `blob:` previews cannot be fetched by your server, so call
+ * `readAttachmentsAsDataUrls(payload)` first to inline the file bytes.
+ *
+ * @example
+ * ```tsx
+ * const { sendMessage } = useChat();
+ * <PromptBox onSubmit={async (p) => sendMessage(toVercelAIUIMessage(await readAttachmentsAsDataUrls(p)))} />
+ * ```
+ */
+export function toVercelAIUIMessage(
+  prompt: PromptSerializerInput,
+  options: PromptSerializerOptions = {},
+): VercelAIUIMessage {
+  const parts: VercelAIUIMessagePart[] = [];
+
+  if (typeof prompt.text === "string" && prompt.text.length > 0) {
+    parts.push({ type: "text", text: prompt.text });
+  }
+
+  const contextSummary = buildContextSummary(prompt, options);
+  if (contextSummary) {
+    parts.push({ type: "text", text: contextSummary });
+  }
+
+  for (const paste of getSeparatePastes(prompt, options)) {
+    parts.push({ type: "text", text: paste.content });
+  }
+
+  const includePlaceholders = options.includeFilePlaceholders ?? true;
+  for (const att of prompt.attachments ?? []) {
+    if (!isFileAttachment(att)) continue;
+    const resolved = resolveFileUrl(att, options);
+    if (resolved.status === "unsafe") {
+      const notice = handleUnsafeUrl(att, options);
+      if (notice) parts.push({ type: "text", text: notice });
+      continue;
+    }
+    if (resolved.status !== "ok") {
+      if (includePlaceholders) {
+        parts.push({ type: "text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+    parts.push({
+      type: "file",
+      mediaType: getFileMimeType(att),
+      ...(att.name ? { filename: att.name } : {}),
+      url: resolved.url,
+    });
+  }
+
+  return { role: options.role ?? "user", parts };
+}
+
+/** Options for `readAttachmentsAsDataUrls`. */
+export interface ReadAttachmentsAsDataUrlsOptions {
+  /** Skip files larger than this many bytes (default: `20 * 1024 * 1024`, i.e. 20 MiB). */
+  maxBytes?: number;
+  /**
+   * Decide which attachments are inlined. Defaults to MIME types the serializers
+   * can emit as real content: raster images, PDF, JSON, plain text, Markdown, CSV.
+   */
+  filter?: (file: FileAttachment) => boolean;
+}
+
+const INLINEABLE_MIME_RE =
+  /^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv))$/;
+
+function isInlineableAttachment(file: FileAttachment): boolean {
+  return INLINEABLE_MIME_RE.test(getFileMimeType(file));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const maybeBuffer = (globalThis as { Buffer?: { from(b: Uint8Array): { toString(enc: string): string } } }).Buffer;
+  if (maybeBuffer) return maybeBuffer.from(bytes).toString("base64");
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Read a `Blob`/`File` into a base64 `data:` URL (uses `FileReader` in browsers,
+ * `arrayBuffer()` elsewhere). The MIME type falls back to `application/octet-stream`.
+ */
+export async function readFileAsDataUrl(blob: Blob, mediaType?: string): Promise<string> {
+  const type = (mediaType || blob.type || "application/octet-stream").toLowerCase();
+  if (typeof blob.arrayBuffer === "function") {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return `data:${type};base64,${bytesToBase64(bytes)}`;
+  }
+  if (typeof FileReader !== "undefined") {
+    const raw = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error ?? new Error("Failed to read file."));
+      reader.readAsDataURL(blob);
+    });
+    const comma = raw.indexOf(",");
+    return comma === -1 ? raw : `data:${type};base64,${raw.slice(comma + 1)}`;
+  }
+  throw new TypeError("No Blob reading API is available in this environment.");
+}
+
+/**
+ * Return a copy of `prompt` whose file attachments carry an inline `dataUrl`
+ * (read from `attachment.file`) so `toVercelAIUIMessage`, `toVercelAIMessage`,
+ * `toOpenAIContentParts`, and `toAnthropicContentBlocks` can send the bytes to a
+ * remote model. Never mutates the input. Attachments without a `File`, already
+ * holding a `dataUrl`, over `maxBytes`, rejected by `filter`, or failing to read
+ * are returned unchanged (serializers then emit a text placeholder).
+ */
+export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>(
+  prompt: T,
+  options: ReadAttachmentsAsDataUrlsOptions = {},
+): Promise<T> {
+  const maxBytes = options.maxBytes ?? 20 * 1024 * 1024;
+  const filter = options.filter ?? isInlineableAttachment;
+  const attachments = prompt.attachments ?? [];
+  const next = await Promise.all(
+    attachments.map(async (att): Promise<PromptAttachment> => {
+      if (!isFileAttachment(att) || !att.file || att.dataUrl) return att;
+      if (att.file.size > maxBytes || !filter(att)) return att;
+      try {
+        return { ...att, dataUrl: await readFileAsDataUrl(att.file, getFileMimeType(att)) };
+      } catch {
+        return att;
+      }
+    }),
+  );
+  return { ...prompt, attachments: next };
 }

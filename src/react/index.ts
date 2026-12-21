@@ -2,12 +2,15 @@
 
 export {
   PromptBox,
+  PromptBoxAttachButton,
   PromptBoxStopButton,
+  PromptBoxSubmitButton,
   PromptBoxTokenPreview,
   PromptBoxVoiceButton,
   usePromptBoxContext,
 } from "./PromptBox.js";
 export type {
+  PromptBoxAttachButtonProps,
   PromptBoxAttachmentsProps,
   PromptBoxAttachmentsRenderProps,
   PromptBoxChipProps,
@@ -17,6 +20,8 @@ export type {
   PromptBoxPopoverRenderProps,
   PromptBoxProps,
   PromptBoxStopButtonProps,
+  PromptBoxSubmitButtonProps,
+  PromptBoxSubmitButtonRenderProps,
   PromptBoxTokenPreviewHelpers,
   PromptBoxTokenPreviewProps,
   PromptBoxTriggerProps,

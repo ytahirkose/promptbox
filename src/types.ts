@@ -7,6 +7,9 @@ export type PasteKind = "JSON" | "Code" | "Log" | "Pasted text";
 /** How large collapsed pastes are stored and rendered (`"tray"` default or `"inline"`). */
 export type PasteMode = "tray" | "inline";
 
+/** Keyboard submit behaviour (see `PromptBoxOptions.submitMode`). */
+export type SubmitMode = "enter" | "mod-enter" | "none";
+
 /** Plain mutable text segment inside the prompt stream. */
 export interface TextToken {
   id: string;
@@ -85,8 +88,16 @@ export interface FileAttachment {
   name: string;
   type: string;
   size: number;
+  /** Underlying browser `File`, when the attachment came from paste, drop, or a file picker. */
   file?: File;
+  /** Browser-local preview URL (usually a `blob:` URL created for images). */
   previewUrl?: string;
+  /**
+   * Inline `data:` URL of the file contents. Filled by `readAttachmentsAsDataUrls()`
+   * so serializers can send the bytes to remote LLM APIs (which cannot fetch `blob:` URLs).
+   */
+  dataUrl?: string;
+  /** Arbitrary user metadata (a string `meta.url` is used by serializers as a fallback URL). */
   meta?: Record<string, unknown>;
 }
 
@@ -264,6 +275,15 @@ export interface PromptBoxOptions {
   allowEmptySubmit?: boolean;
   /** Submit on Enter without Shift when trigger popover is closed (default: `true`). */
   submitOnEnter?: boolean;
+  /**
+   * Keyboard submit behaviour of `<PromptBox.Input>` / `getInputProps()`:
+   * - `"enter"`: `Enter` submits, `Shift+Enter` inserts a newline (`Cmd/Ctrl+Enter` also submits).
+   * - `"mod-enter"`: `Enter` inserts a newline, `Cmd/Ctrl+Enter` submits (multi-line / chat-with-code UIs).
+   * - `"none"`: no keyboard submit (use `submit()` or `<PromptBox.SubmitButton>`).
+   *
+   * Takes precedence over `submitOnEnter`. Default: `"enter"`, or `"none"` when `submitOnEnter` is `false`.
+   */
+  submitMode?: SubmitMode;
   /** Clear composer on submit (default: `true`, restoring on error/`false`; `"always"` skips rollback). */
   clearOnSubmit?: boolean | "always";
   /** Allow concurrent submissions while an async `onSubmit` promise is pending (default: `false`). */
@@ -324,6 +344,14 @@ export interface PromptEngineState {
   isEmpty: boolean;
   isSubmitting: boolean;
   isStreaming: boolean;
+  /**
+   * Whether `submit()` would currently send: not disabled, not blocked by a pending
+   * submit or `isStreaming` (unless `allowConcurrentSubmit`), and non-empty text or
+   * attachments (unless `allowEmptySubmit`). Drives `<PromptBox.SubmitButton>`.
+   */
+  canSubmit: boolean;
+  /** `true` while `isStreaming` and an `onStop` handler is configured (`stop()` would act). */
+  canStop: boolean;
   disabled: boolean;
   readOnly: boolean;
   activeTrigger: TriggerMatch | null;

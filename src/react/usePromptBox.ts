@@ -95,6 +95,10 @@ export interface UsePromptBoxReturn {
   };
   submit: () => PromptSubmitPayload | null;
   stop: () => boolean;
+  /** Validate and add browser `File`s (file picker, custom drop zone). */
+  addFiles: (files: Iterable<File> | ArrayLike<File> | null | undefined) => void;
+  /** Focus the bound `<textarea>` (no-op before mount / during SSR). */
+  focus: () => void;
   clear: (options?: { clearAttachments?: boolean }) => void;
   undo: () => boolean;
   redo: () => boolean;
@@ -436,6 +440,12 @@ export function usePromptBox(
           const selStart = el.selectionStart ?? 0;
           const selEnd = el.selectionEnd ?? selStart;
           const mod = e.metaKey || e.ctrlKey;
+          const submitMode = engine.getSubmitMode();
+          const isSubmitCombo =
+            e.key === "Enter" &&
+            !e.shiftKey &&
+            !e.altKey &&
+            (submitMode === "enter" || (submitMode === "mod-enter" && mod));
 
           // Atomic horizontal cursor navigation across mention/command/paste chips
           if (!mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
@@ -515,13 +525,7 @@ export function usePromptBox(
             // Popover open but nothing selectable (loading or no matches): the
             // first Enter dismisses the trigger instead of submitting the raw
             // `@query`; a subsequent Enter submits normally.
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.altKey &&
-              !mod &&
-              engine.getOptions().submitOnEnter !== false
-            ) {
+            if (isSubmitCombo) {
               e.preventDefault();
               engine.dismissTrigger();
               return;
@@ -542,13 +546,7 @@ export function usePromptBox(
             }
           }
 
-          if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.altKey &&
-            !mod &&
-            engine.getOptions().submitOnEnter !== false
-          ) {
+          if (isSubmitCombo) {
             e.preventDefault();
             engine.submit();
             return;
@@ -658,6 +656,13 @@ export function usePromptBox(
 
   const submit = useCallback(() => engine.submit(), [engine]);
   const stop = useCallback(() => engine.stop(), [engine]);
+  const addFiles = useCallback(
+    (files: Iterable<File> | ArrayLike<File> | null | undefined) => engine.addFiles(files),
+    [engine],
+  );
+  const focus = useCallback(() => {
+    inputRef.current?.focus();
+  }, []);
   const clear = useCallback(
     (opts?: { clearAttachments?: boolean }) => engine.clear(opts),
     [engine],
@@ -780,6 +785,8 @@ export function usePromptBox(
     getInputProps,
     submit,
     stop,
+    addFiles,
+    focus,
     clear,
     undo,
     redo,

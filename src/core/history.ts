@@ -6,6 +6,11 @@ export interface UndoStackSnapshot<TSnapshot> {
   future: TSnapshot[];
 }
 
+/** Clamp an undo capacity to an integer `>= 1` (`NaN`/non-finite fall back to `100`). */
+function normalizeUndoSize(maxSize: number): number {
+  return Number.isFinite(maxSize) ? Math.max(1, Math.floor(maxSize)) : 100;
+}
+
 /**
  * Bounded undo/redo snapshot stack. Stores full immutable token snapshots so
  * `Cmd/Ctrl+Z` restores deleted atomic chips and collapsed paste tokens cleanly.
@@ -16,7 +21,7 @@ export class UndoStack<TSnapshot> {
   private maxSize: number;
 
   constructor(maxSize = 100) {
-    this.maxSize = Math.max(1, maxSize);
+    this.maxSize = normalizeUndoSize(maxSize);
   }
 
   /** Record a pre-mutation snapshot and clear the redo stack. */
@@ -56,7 +61,7 @@ export class UndoStack<TSnapshot> {
 
   /** Update maximum snapshot capacity. */
   setMaxSize(maxSize: number): void {
-    this.maxSize = Math.max(1, maxSize);
+    this.maxSize = normalizeUndoSize(maxSize);
     while (this.past.length > this.maxSize) {
       this.past.shift();
     }

@@ -4,7 +4,9 @@ const SAFE_IMAGE_DATA_RE =
 const SAFE_FILE_DATA_RE =
   /^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv))(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
 
-const SAFE_RELATIVE_URL_RE = /^(?:\/(?!\/)|\.{1,2}\/)/;
+// `/\\host` is normalised to `//host` (protocol-relative) by browsers, so a
+// backslash anywhere in a "relative" URL is rejected.
+const SAFE_RELATIVE_URL_RE = /^(?:\/(?![/\\])|\.{1,2}\/)/;
 
 /** Returns `true` when `value` contains any ASCII control character (`0x00..0x1f` or `0x7f`). */
 export function hasAsciiControlChars(value: string): boolean {
@@ -93,7 +95,7 @@ export function sanitizeUrl(
   }
 
   if (options.allowRelative && SAFE_RELATIVE_URL_RE.test(trimmed)) {
-    if (hasControl) return null;
+    if (hasControl || trimmed.includes("\\")) return null;
     return trimmed;
   }
 

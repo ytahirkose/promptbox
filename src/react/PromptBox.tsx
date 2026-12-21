@@ -13,6 +13,7 @@ import type {
   ButtonHTMLAttributes,
   CSSProperties,
   HTMLAttributes,
+  InputHTMLAttributes,
   MouseEvent as ReactMouseEvent,
   ReactNode,
   Ref,
@@ -130,6 +131,7 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       initialHistory,
       allowEmptySubmit,
       submitOnEnter,
+      submitMode,
       clearOnSubmit,
       allowConcurrentSubmit,
       isStreaming,
@@ -167,6 +169,7 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       initialHistory,
       allowEmptySubmit,
       submitOnEnter,
+      submitMode,
       clearOnSubmit,
       allowConcurrentSubmit,
       isStreaming,
@@ -687,6 +690,8 @@ export interface PromptBoxPopoverProps
   keepMounted?: boolean;
   /** Content shown when no items match and not loading. */
   emptyContent?: ReactNode;
+  /** Content shown while an async trigger provider is loading (default: `"Loading..."`). */
+  loadingContent?: ReactNode;
   /** Render the popover into `document.body` (`true`) or a specific DOM element via React portal. */
   portal?: boolean | HTMLElement;
   /** Automatically position popover using caret coordinates (enabled automatically for `portal`). */
@@ -699,6 +704,7 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
     {
       keepMounted = false,
       emptyContent = "No matches",
+      loadingContent = "Loading...",
       portal = false,
       followCaret,
       style,
@@ -876,7 +882,7 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
     } else if (children !== undefined) {
       body = children;
     } else if (triggerLoading) {
-      body = <div data-loading="true">Loading...</div>;
+      body = <div data-loading="true">{loadingContent}</div>;
     } else if (triggerItems.length === 0) {
       body = emptyContent;
     } else {
@@ -1530,6 +1536,151 @@ export const PromptBoxStopButton = forwardRef<
   );
 });
 
+export interface PromptBoxSubmitButtonRenderProps {
+  /** `"streaming"` while `isStreaming`, `"submitting"` while an async `onSubmit` is pending, else `"ready"`. */
+  status: "ready" | "submitting" | "streaming";
+  /** Whether a click would submit (mirrors `state.canSubmit`). */
+  canSubmit: boolean;
+  /** Whether a click would call `onStop` instead of submitting. */
+  isStopAction: boolean;
+}
+
+export interface PromptBoxSubmitButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  /**
+   * While `isStreaming` is `true` and an `onStop` handler is configured, turn the
+   * button into a stop control (default: `true`), like ChatGPT/Claude send buttons.
+   */
+  stopWhenStreaming?: boolean;
+  children?: ReactNode | ((props: PromptBoxSubmitButtonRenderProps) => ReactNode);
+}
+
+/**
+ * Accessible send button: submits the prompt, is disabled while nothing can be
+ * sent (`state.canSubmit`), and (by default) switches to a stop control while a
+ * response is streaming. Exposes `data-status="ready|submitting|streaming"` and
+ * `data-action="submit|stop"` for styling.
+ */
+export const PromptBoxSubmitButton = forwardRef<
+  HTMLButtonElement,
+  PromptBoxSubmitButtonProps
+>(function PromptBoxSubmitButton(
+  { stopWhenStreaming = true, disabled, onClick, children, "aria-label": ariaLabel, ...rest },
+  ref,
+) {
+  const ctx = usePromptBoxContext();
+  const { isStreaming, isSubmitting, canSubmit } = ctx.state;
+  const status: PromptBoxSubmitButtonRenderProps["status"] = isStreaming
+    ? "streaming"
+    : isSubmitting
+      ? "submitting"
+      : "ready";
+  const isStopAction = stopWhenStreaming && ctx.state.canStop;
+  const isDisabled =
+    disabled ?? (isStopAction ? ctx.state.disabled : !canSubmit);
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={ariaLabel ?? (isStopAction ? "Stop generating" : "Send message")}
+      disabled={isDisabled}
+      data-promptbox-submit="true"
+      data-status={status}
+      data-action={isStopAction ? "stop" : "submit"}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || isDisabled) return;
+        if (isStopAction) {
+          ctx.stop();
+        } else {
+          ctx.submit();
+        }
+      }}
+      {...rest}
+    >
+      {typeof children === "function"
+        ? children({ status, canSubmit, isStopAction })
+        : (children ?? (isStopAction ? "Stop" : "Send"))}
+    </button>
+  );
+});
+
+export interface PromptBoxAttachButtonProps
+  extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** Accepted file types for the picker (default: the composer's `accept` option). */
+  accept?: string;
+  /** Allow selecting several files (default: `true`, or `false` when `maxFiles === 1`). */
+  multiple?: boolean;
+  /** Extra props for the hidden `<input type="file">` (e.g. `capture`). */
+  inputProps?: Omit<
+    InputHTMLAttributes<HTMLInputElement>,
+    "type" | "accept" | "multiple" | "onChange"
+  >;
+}
+
+/**
+ * Button that opens the native file picker and adds the chosen files through
+ * `addFiles()` (validated against `accept`, `maxFileSize`, `maxFiles`). Renders a
+ * visually hidden `<input type="file">` next to the button.
+ */
+export const PromptBoxAttachButton = forwardRef<
+  HTMLButtonElement,
+  PromptBoxAttachButtonProps
+>(function PromptBoxAttachButton(
+  { accept, multiple, inputProps, disabled, onClick, children, "aria-label": ariaLabel, ...rest },
+  ref,
+) {
+  const ctx = usePromptBoxContext();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const options = ctx.engine.getOptions();
+  const optionAccept = Array.isArray(options.accept)
+    ? options.accept.join(",")
+    : options.accept;
+  const resolvedAccept = accept ?? optionAccept;
+  const resolvedMultiple = multiple ?? options.maxFiles !== 1;
+  const isDisabled = disabled ?? (ctx.state.disabled || ctx.state.readOnly);
+
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        aria-label={ariaLabel ?? "Attach files"}
+        disabled={isDisabled}
+        data-promptbox-attach="true"
+        onClick={(e) => {
+          onClick?.(e);
+          if (e.defaultPrevented || isDisabled) return;
+          fileInputRef.current?.click();
+        }}
+        {...rest}
+      >
+        {children ?? "Attach"}
+      </button>
+      <input
+        tabIndex={-1}
+        aria-hidden="true"
+        {...inputProps}
+        ref={fileInputRef}
+        type="file"
+        accept={resolvedAccept || undefined}
+        multiple={resolvedMultiple}
+        disabled={isDisabled}
+        data-promptbox-file-input="true"
+        style={{ display: "none", ...inputProps?.style }}
+        onChange={(e) => {
+          const input = e.currentTarget;
+          ctx.addFiles(input.files ? Array.from(input.files) : []);
+          // Allow re-selecting the same file later.
+          input.value = "";
+          ctx.focus();
+        }}
+      />
+    </>
+  );
+});
+
 export interface PromptBoxVoiceButtonRenderProps {
   isListening: boolean;
   isSupported: boolean;
@@ -1796,5 +1947,7 @@ export const PromptBox = Object.assign(PromptBoxRoot, {
   Chip: PromptBoxChip,
   TokenPreview: PromptBoxTokenPreview,
   StopButton: PromptBoxStopButton,
+  SubmitButton: PromptBoxSubmitButton,
+  AttachButton: PromptBoxAttachButton,
   VoiceButton: PromptBoxVoiceButton,
 });

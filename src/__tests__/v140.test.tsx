@@ -788,11 +788,12 @@ describe("AI SDK multimodal serializers (v1.4.0)", () => {
     expect(vercel.content).toEqual([
       { type: "text", text: "Explain @src/app.ts" },
       { type: "text", text: "Command: /review\nContext (app.ts): @src/app.ts" },
-      { type: "image", image: "https://cdn.example.com/arch.png", mimeType: "image/png" },
-      { type: "image", image: "data:image/jpg;base64,QUJD", mimeType: "image/jpg" },
+      { type: "image", image: "https://cdn.example.com/arch.png", mediaType: "image/png", mimeType: "image/png" },
+      { type: "image", image: "data:image/jpg;base64,QUJD", mediaType: "image/jpg", mimeType: "image/jpg" },
       {
         type: "file",
         data: "data:application/pdf;base64,UERG",
+        mediaType: "application/pdf",
         mimeType: "application/pdf",
         filename: "spec.pdf",
       },

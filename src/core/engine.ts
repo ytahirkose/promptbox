@@ -9,6 +9,7 @@ import type {
   PromptSubmitFailure,
   PromptSubmitPayload,
   PromptToken,
+  SubmitMode,
   TokenCursor,
   TriggerConfig,
   TriggerItem,
@@ -18,6 +19,7 @@ import { deserializeDraft, type SerializedPromptDraft } from "./draft.js";
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
+  createFileAttachments,
   isFileAttachment,
   isPasteAttachment,
   pasteAttachmentToToken,
@@ -25,6 +27,7 @@ import {
   validateAttachments,
 } from "./paste.js";
 import {
+  cloneToken,
   cloneTokens,
   createId,
   createTextToken,
@@ -227,6 +230,8 @@ function areSnapshotsEqual(a: PromptEngineState, b: PromptEngineState): boolean 
     a.isEmpty !== b.isEmpty ||
     a.isSubmitting !== b.isSubmitting ||
     a.isStreaming !== b.isStreaming ||
+    a.canSubmit !== b.canSubmit ||
+    a.canStop !== b.canStop ||
     a.disabled !== b.disabled ||
     a.readOnly !== b.readOnly ||
     a.triggerLoading !== b.triggerLoading ||
@@ -345,6 +350,9 @@ export class PromptEngine {
     const prevDisabled = Boolean(this.options.disabled);
     const prevReadOnly = Boolean(this.options.readOnly);
     const prevStreaming = Boolean(this.options.isStreaming);
+    const prevAllowEmpty = this.options.allowEmptySubmit;
+    const prevHasStop = Boolean(this.options.onStop);
+    const prevAllowConcurrent = this.options.allowConcurrentSubmit;
 
     this.options = { ...this.options, ...nextOptions };
 
@@ -385,7 +393,14 @@ export class PromptEngine {
       needsEvaluate = true;
       needsCommit = true;
     }
-    if (nextStreaming !== prevStreaming) {
+    if (
+      nextStreaming !== prevStreaming ||
+      Boolean(this.options.onStop) !== prevHasStop ||
+      (nextOptions.allowEmptySubmit !== undefined &&
+        nextOptions.allowEmptySubmit !== prevAllowEmpty) ||
+      (nextOptions.allowConcurrentSubmit !== undefined &&
+        nextOptions.allowConcurrentSubmit !== prevAllowConcurrent)
+    ) {
       needsCommit = true;
     }
 
@@ -487,10 +502,12 @@ export class PromptEngine {
   ): void {
     if (this.options.disabled || this.options.readOnly) return;
     this.pushUndoSnapshot();
-    const fullToken: PromptToken =
+    // Clone so later mutation of the caller's object never leaks into editor state.
+    const fullToken: PromptToken = cloneToken(
       "id" in token && token.id
         ? token
-        : ({ ...token, id: createId(token.kind) } as PromptToken);
+        : ({ ...token, id: createId(token.kind) } as PromptToken),
+    );
     const result = insertToken(this.tokens, this.cursor, fullToken, options);
     this.tokens = result.tokens;
     this.cursor = result.cursor;
@@ -530,15 +547,16 @@ export class PromptEngine {
       match.trigger.tokenKind ??
       (match.char === "/" ? "command" : "mention");
 
-    const token: MentionToken | CommandToken = {
+    // Cloned so editing token metadata never mutates the trigger item config.
+    const token = cloneToken({
       id: createId(kind === "command" ? "cmd" : "men"),
       kind,
       trigger: match.char,
       value: item.value,
       label: item.label,
-      meta: item.meta,
+      ...(item.meta ? { meta: item.meta } : {}),
       ...(item.data ? { data: item.data } : {}),
-    };
+    } as MentionToken | CommandToken);
 
     const trailingSpace = match.trigger.insertTrailingSpace ?? true;
     const inserted = insertToken(cleaned.tokens, cleaned.cursor, token, {
@@ -780,6 +798,24 @@ export class PromptEngine {
     if (rejected.length > 0) {
       this.options.onFileRejected?.(rejected);
     }
+  }
+
+  /**
+   * Add browser `File`s (e.g. from `<input type="file">`, `showOpenFilePicker`, or a
+   * custom drop zone). Files are validated against `accept`, `maxFileSize`, and
+   * `maxFiles` exactly like pasted/dropped files.
+   */
+  addFiles(files: Iterable<File> | ArrayLike<File> | null | undefined): void {
+    if (this.options.disabled || this.options.readOnly) return;
+    const attachments = createFileAttachments(files);
+    if (attachments.length > 0) this.addAttachments(attachments);
+  }
+
+  /** Resolved keyboard submit mode (`submitMode`, falling back to `submitOnEnter`). */
+  getSubmitMode(): SubmitMode {
+    return (
+      this.options.submitMode ?? (this.options.submitOnEnter === false ? "none" : "enter")
+    );
   }
 
   /** Remove an attachment by `id` (revoking any created `blob:` preview URL). */
@@ -1381,6 +1417,18 @@ export class PromptEngine {
     }
   }
 
+  private computeCanSubmit(serializedText: string): boolean {
+    if (this.options.disabled) return false;
+    if (
+      (this.pendingSubmits > 0 || this.options.isStreaming) &&
+      !this.options.allowConcurrentSubmit
+    ) {
+      return false;
+    }
+    if (this.options.allowEmptySubmit) return true;
+    return serializedText.trim().length > 0 || this.attachments.length > 0;
+  }
+
   private buildSnapshot(): PromptEngineState {
     const displayText = getDisplayText(this.tokens);
     const serializedText = serializeTokens(this.tokens);
@@ -1394,6 +1442,8 @@ export class PromptEngine {
       isEmpty: this.tokens.length === 0 && this.attachments.length === 0,
       isSubmitting: this.pendingSubmits > 0,
       isStreaming: Boolean(this.options.isStreaming),
+      canSubmit: this.computeCanSubmit(serializedText),
+      canStop: Boolean(this.options.isStreaming && this.options.onStop),
       disabled: Boolean(this.options.disabled),
       readOnly: Boolean(this.options.readOnly),
       activeTrigger: this.activeTrigger,
