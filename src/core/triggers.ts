@@ -24,9 +24,14 @@ export function detectActiveTrigger(
     if (!char) continue;
 
     let searchFrom = textBeforeCursor.length;
+    // End offset of the previously rejected occurrence. Any earlier occurrence
+    // that does not overlap it would have that trigger inside its query, which
+    // is never a match, so scanning stops there (keeps detection O(n)).
+    let rejectedIdx = -1;
     while (searchFrom > 0) {
       const idx = textBeforeCursor.lastIndexOf(char, searchFrom - 1);
       if (idx === -1) break;
+      if (rejectedIdx !== -1 && idx + char.length <= rejectedIdx) break;
 
       const query = textBeforeCursor.slice(idx + char.length);
       if (/[\r\n]/.test(query)) {
@@ -63,6 +68,7 @@ export function detectActiveTrigger(
         break;
       }
 
+      rejectedIdx = idx;
       searchFrom = idx;
     }
   }

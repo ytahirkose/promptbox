@@ -396,10 +396,10 @@ export class PromptEngine {
     if (
       nextStreaming !== prevStreaming ||
       Boolean(this.options.onStop) !== prevHasStop ||
-      (nextOptions.allowEmptySubmit !== undefined &&
-        nextOptions.allowEmptySubmit !== prevAllowEmpty) ||
-      (nextOptions.allowConcurrentSubmit !== undefined &&
-        nextOptions.allowConcurrentSubmit !== prevAllowConcurrent)
+      // Compare normalised booleans: React bindings pass `undefined` when a prop
+      // is removed, which must flip `canSubmit` back just like `false` does.
+      Boolean(this.options.allowEmptySubmit) !== Boolean(prevAllowEmpty) ||
+      Boolean(this.options.allowConcurrentSubmit) !== Boolean(prevAllowConcurrent)
     ) {
       needsCommit = true;
     }
