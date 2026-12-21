@@ -37,6 +37,17 @@ export {
 } from "./core/draft.js";
 export { PromptEngine, createPromptEngine } from "./core/engine.js";
 export {
+  getMcpReferences,
+  mcpPromptsToTriggerItems,
+  mcpResourcesToTriggerItems,
+  type McpPromptArgumentLike,
+  type McpPromptLike,
+  type McpReferences,
+  type McpResourceLike,
+  type McpTokenReference,
+  type McpTriggerItemOptions,
+} from "./core/mcp.js";
+export {
   PromptHistory,
   UndoStack,
   type PromptHistoryStateSnapshot,
@@ -66,8 +77,18 @@ export {
   readFileAsDataUrl,
   toAnthropicContentBlocks,
   toOpenAIContentParts,
+  toOpenAIResponsesContent,
   toVercelAIMessage,
   toVercelAIUIMessage,
+  uploadAttachments,
+  type AttachmentUploadResult,
+  type OpenAIResponsesContentPart,
+  type OpenAIResponsesInputFile,
+  type OpenAIResponsesInputImage,
+  type OpenAIResponsesInputText,
+  type UploadAttachmentsOptions,
+  type VercelAIUIMessageOptions,
+  type VercelAIUserMessage,
   type ReadAttachmentsAsDataUrlsOptions,
   type VercelAIUIFilePart,
   type VercelAIUIMessage,

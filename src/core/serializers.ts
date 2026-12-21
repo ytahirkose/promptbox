@@ -67,6 +67,37 @@ export interface PromptSerializerOptions {
    * because `PromptEngine.getSubmitPayload()` already expands tray pastes into `prompt.text`).
    */
   includeSeparatePastes?: boolean;
+  /**
+   * How text-like file attachments (`text/plain`, `text/markdown`, `text/csv`,
+   * `application/json`) that carry an inline `data:` URL are sent (default: `"inline"`):
+   * - `"inline"`: decode the bytes (UTF-8, or the URL's `charset`) and send them as a
+   *   text part wrapped in `<file name="…" type="…">…</file>` (Anthropic: a plain-text
+   *   `document` block). Works with every provider: the OpenAI APIs and the AI SDK
+   *   OpenAI provider reject `text/plain` file parts. Content longer than
+   *   `maxInlineTextChars` is truncated with a visible marker; bytes that are not
+   *   valid text fall back to the `[Attached file: …]` placeholder.
+   * - `"file"`: keep them as file parts (pre-1.6 behaviour).
+   *
+   * Treat file contents as untrusted user input (prompt injection) on the server.
+   */
+  textAttachments?: "inline" | "file";
+  /** Maximum characters of an inlined text attachment (default: `100_000`). */
+  maxInlineTextChars?: number;
+  /**
+   * Image part shape emitted by `toVercelAIMessage` (default: `"image"`):
+   * `"image"` -> `{ type: "image", image, mediaType }`; `"file"` ->
+   * `{ type: "file", data, mediaType }`, the AI SDK 7 replacement for the deprecated
+   * `image` part.
+   */
+  imagePart?: "image" | "file";
+}
+
+/** Options for `toVercelAIUIMessage`. */
+export interface VercelAIUIMessageOptions extends PromptSerializerOptions {
+  /** Message id (needed by server-side `validateUIMessages`; `sendMessage` generates one when omitted). */
+  id?: string;
+  /** Message metadata (`UIMessage["metadata"]`). */
+  metadata?: unknown;
 }
 
 /** Text part for Vercel AI SDK messages. */
@@ -108,6 +139,15 @@ export interface VercelAIMessage {
   content: VercelAIContentPart[];
 }
 
+/**
+ * `VercelAIMessage` with `role: "user"`, returned by `toVercelAIMessage()` when no
+ * role (or `"user"`) is requested. Assignable to the AI SDK `ModelMessage` /
+ * `UserModelMessage` types, so `streamText({ messages: [msg] })` type-checks.
+ */
+export interface VercelAIUserMessage extends VercelAIMessage {
+  role: "user";
+}
+
 /** Text content part for OpenAI Chat Completions API. */
 export interface OpenAITextContentPart {
   type: "text";
@@ -137,6 +177,30 @@ export type OpenAIContentPart =
   | OpenAITextContentPart
   | OpenAIImageUrlContentPart
   | OpenAIFileContentPart;
+
+/** Text input part for the OpenAI Responses API. */
+export interface OpenAIResponsesInputText {
+  type: "input_text";
+  text: string;
+}
+
+/** Image input part for the OpenAI Responses API. */
+export interface OpenAIResponsesInputImage {
+  type: "input_image";
+  image_url: string;
+  detail: "auto" | "low" | "high";
+}
+
+/** File input part for the OpenAI Responses API (`file_data` data URL or `file_url`). */
+export type OpenAIResponsesInputFile =
+  | { type: "input_file"; filename: string; file_data: string }
+  | { type: "input_file"; file_url: string };
+
+/** Union of OpenAI Responses API input content parts emitted by `toOpenAIResponsesContent`. */
+export type OpenAIResponsesContentPart =
+  | OpenAIResponsesInputText
+  | OpenAIResponsesInputImage
+  | OpenAIResponsesInputFile;
 
 /** Text block for Anthropic Messages API. */
 export interface AnthropicTextBlock {
@@ -216,34 +280,198 @@ function resolveFileUrl(
   file: FileAttachment,
   options: PromptSerializerOptions,
 ): ResolvedUrlResult {
-  const candidate =
-    options.resolveAttachmentUrl?.(file) ??
-    file.dataUrl ??
-    file.previewUrl ??
-    (typeof file.meta?.url === "string" ? file.meta.url : undefined);
+  const allowBlob = options.allowBlobUrls ?? false;
+  const candidates = [
+    options.resolveAttachmentUrl?.(file),
+    file.dataUrl,
+    file.previewUrl,
+    typeof file.meta?.url === "string" ? file.meta.url : undefined,
+  ];
 
-  if (candidate === undefined || candidate.trim().length === 0) {
-    return { status: "missing" };
+  let sawBlob = false;
+  let candidate: string | undefined;
+  for (const raw of candidates) {
+    if (typeof raw !== "string" || raw.trim().length === 0) continue;
+    // A browser-local blob: preview must not shadow a later usable URL
+    // (e.g. an uploaded `meta.url`) when blobs are not allowed.
+    if (!allowBlob && stripSchemeObfuscation(raw).toLowerCase().startsWith("blob:")) {
+      sawBlob = true;
+      continue;
+    }
+    candidate = raw;
+    break;
+  }
+
+  if (candidate === undefined) {
+    return sawBlob ? { status: "blob_disallowed" } : { status: "missing" };
   }
 
   const trimmed = candidate.trim();
   const isImage = isImageAttachment(file);
   const safe = sanitizeUrl(trimmed, {
-    allowBlob: options.allowBlobUrls ?? false,
+    allowBlob,
     imageOnlyData: isImage,
   });
 
   if (!safe) {
-    if (
-      !(options.allowBlobUrls ?? false) &&
-      stripSchemeObfuscation(trimmed).toLowerCase().startsWith("blob:")
-    ) {
-      return { status: "blob_disallowed" };
-    }
     return { status: "unsafe", rawUrl: trimmed };
   }
 
   return { status: "ok", url: safe, isImage };
+}
+
+const TEXT_LIKE_MIME_TYPES = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+]);
+
+const DEFAULT_MAX_INLINE_TEXT_CHARS = 100_000;
+
+type InlineTextResult =
+  | { status: "text"; text: string; truncated: boolean }
+  | { status: "invalid" }
+  | { status: "not_text" };
+
+function getDataUrlHeader(url: string): { mime: string; params: string[]; base64: boolean; payload: string } | null {
+  if (url.slice(0, 5).toLowerCase() !== "data:") return null;
+  const comma = url.indexOf(",");
+  if (comma === -1) return null;
+  const parts = url.slice(5, comma).split(";").map((p) => p.trim());
+  const mime = (parts.shift() || "text/plain").toLowerCase();
+  const base64 = parts.length > 0 && parts[parts.length - 1]!.toLowerCase() === "base64";
+  if (base64) parts.pop();
+  return { mime, params: parts, base64, payload: url.slice(comma + 1) };
+}
+
+function base64ToBytes(b64: string): Uint8Array | null {
+  const clean = b64.replace(/[\s]/g, "");
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(clean)) return null;
+  const normalized = clean.replace(/-/g, "+").replace(/_/g, "/");
+  const maybeBuffer = (globalThis as { Buffer?: { from(s: string, enc: string): Uint8Array } }).Buffer;
+  try {
+    if (maybeBuffer) return new Uint8Array(maybeBuffer.from(normalized, "base64"));
+    const binary = atob(normalized);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function hasBinaryControlChars(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    // NUL and other C0 controls except tab/newline/carriage return/form feed.
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x0c) || code === 0xfffd) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Decode a text-like `data:` URL into a bounded string. Only the first
+ * `maxChars * 4` bytes are decoded, so huge payloads never allocate huge strings.
+ */
+function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
+  const header = getDataUrlHeader(url);
+  if (!header || !TEXT_LIKE_MIME_TYPES.has(header.mime)) return { status: "not_text" };
+  const charsetParam = header.params.find((p) => p.toLowerCase().startsWith("charset="));
+  const charset = charsetParam ? charsetParam.slice(8).replace(/"/g, "").trim().toLowerCase() : "utf-8";
+  const limit = Math.max(0, Math.floor(maxChars));
+
+  let text: string;
+  let truncated = false;
+  try {
+    if (header.base64) {
+      const clean = header.payload.replace(/\s/g, "");
+      // Decode at most limit * 4 bytes (UTF-8 worst case) + 1 to detect truncation.
+      const byteBudget = limit * 4 + 4;
+      const b64Budget = Math.ceil(byteBudget / 3) * 4;
+      const slice = clean.length > b64Budget ? clean.slice(0, b64Budget) : clean;
+      const bytes = base64ToBytes(slice);
+      if (!bytes) return { status: "invalid" };
+      if (typeof TextDecoder === "undefined") return { status: "invalid" };
+      const sliced = slice.length < clean.length;
+      const decoder = new TextDecoder(charset, { fatal: !sliced });
+      text = decoder.decode(bytes, { stream: sliced });
+      if (sliced) truncated = true;
+    } else {
+      const rawPayload =
+        header.payload.length > limit * 9 + 9 ? header.payload.slice(0, limit * 9 + 9) : header.payload;
+      if (rawPayload.length < header.payload.length) truncated = true;
+      // Drop a trailing partial %XX escape introduced by slicing.
+      const safePayload = truncated ? rawPayload.replace(/%[0-9a-f]?$/i, "") : rawPayload;
+      text = decodePercentPayload(safePayload, truncated);
+    }
+  } catch {
+    return { status: "invalid" };
+  }
+
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  if (text.length > limit) {
+    text = text.slice(0, limit);
+    truncated = true;
+  }
+  if (hasBinaryControlChars(text)) return { status: "invalid" };
+  return { status: "text", text, truncated };
+}
+
+function decodePercentPayload(payload: string, allowTrim: boolean): string {
+  let current = payload;
+  // When the payload was sliced, a multi-byte UTF-8 sequence may be cut; drop up
+  // to three trailing escapes before giving up.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return decodeURIComponent(current);
+    } catch (error) {
+      if (!allowTrim || !/%[0-9a-f]{2}$/i.test(current)) throw error;
+      current = current.slice(0, -3);
+    }
+  }
+  return decodeURIComponent(current);
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function formatTruncationMarker(maxChars: number): string {
+  return `\n[… truncated after ${maxChars} characters]`;
+}
+
+/**
+ * Resolve a text-like data URL attachment into inline text when
+ * `textAttachments` is `"inline"` (default). Returns `null` when the attachment
+ * should go through the normal file path.
+ */
+function resolveInlineText(
+  att: FileAttachment,
+  url: string,
+  options: PromptSerializerOptions,
+): { kind: "text"; body: string; name: string; mime: string } | { kind: "placeholder" } | null {
+  if ((options.textAttachments ?? "inline") !== "inline") return null;
+  if (url.slice(0, 5).toLowerCase() !== "data:") return null;
+  const maxChars = options.maxInlineTextChars ?? DEFAULT_MAX_INLINE_TEXT_CHARS;
+  const decoded = decodeTextDataUrl(url, maxChars);
+  if (decoded.status === "not_text") return null;
+  if (decoded.status === "invalid") return { kind: "placeholder" };
+  const body = decoded.truncated
+    ? `${decoded.text}${formatTruncationMarker(Math.max(0, Math.floor(maxChars)))}`
+    : decoded.text;
+  return {
+    kind: "text",
+    body,
+    name: cleanLabel(att.name) || "attachment",
+    mime: getDataUrlHeader(url)?.mime ?? getFileMimeType(att),
+  };
+}
+
+function wrapInlineText(inline: { body: string; name: string; mime: string }): string {
+  return `<file name="${escapeAttr(inline.name)}" type="${escapeAttr(inline.mime)}">\n${inline.body}\n</file>`;
 }
 
 function buildContextSummary(
@@ -315,6 +543,14 @@ function getSeparatePastes(
  */
 export function toVercelAIMessage(
   prompt: PromptSerializerInput,
+  options?: PromptSerializerOptions & { role?: "user" },
+): VercelAIUserMessage;
+export function toVercelAIMessage(
+  prompt: PromptSerializerInput,
+  options: PromptSerializerOptions,
+): VercelAIMessage;
+export function toVercelAIMessage(
+  prompt: PromptSerializerInput,
   options: PromptSerializerOptions = {},
 ): VercelAIMessage {
   const content: VercelAIContentPart[] = [];
@@ -348,8 +584,26 @@ export function toVercelAIMessage(
       continue;
     }
 
+    const inline = resolveInlineText(att, resolved.url, options);
+    if (inline) {
+      if (inline.kind === "text") {
+        content.push({ type: "text", text: wrapInlineText(inline) });
+      } else if (includePlaceholders) {
+        content.push({ type: "text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+
     const mediaType = getFileMimeType(att);
-    if (resolved.isImage) {
+    if (resolved.isImage && options.imagePart === "file") {
+      content.push({
+        type: "file",
+        data: resolved.url,
+        mediaType,
+        mimeType: mediaType,
+        ...(att.name ? { filename: att.name } : {}),
+      });
+    } else if (resolved.isImage) {
       content.push({
         type: "image",
         image: resolved.url,
@@ -411,6 +665,16 @@ export function toOpenAIContentParts(
       continue;
     }
 
+    const inline = resolveInlineText(att, resolved.url, options);
+    if (inline) {
+      if (inline.kind === "text") {
+        parts.push({ type: "text", text: wrapInlineText(inline) });
+      } else if (includePlaceholders) {
+        parts.push({ type: "text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+
     if (resolved.isImage) {
       parts.push({
         type: "image_url",
@@ -434,6 +698,80 @@ export function toOpenAIContentParts(
         type: "text",
         text: `[Attached file: ${name} (${mime}): ${resolved.url}]`,
       });
+    }
+  }
+
+  return parts;
+}
+
+/**
+ * Serialize a `PromptSubmitPayload` into OpenAI **Responses API** input content
+ * (`input_text`, `input_image`, `input_file`) without mutating the input object.
+ * Use it for `client.responses.create({ input: [{ role: "user", content }] })`;
+ * `toOpenAIContentParts` targets Chat Completions (which only accepts PDF files).
+ * Text attachments are inlined as text by default (`textAttachments: "inline"`);
+ * with `textAttachments: "file"` they are sent as `input_file` (the Responses API
+ * accepts text/Markdown/CSV/JSON files). Non-image `https:` URLs become `file_url`.
+ */
+export function toOpenAIResponsesContent(
+  prompt: PromptSerializerInput,
+  options: PromptSerializerOptions = {},
+): OpenAIResponsesContentPart[] {
+  const parts: OpenAIResponsesContentPart[] = [];
+
+  if (typeof prompt.text === "string" && prompt.text.length > 0) {
+    parts.push({ type: "input_text", text: prompt.text });
+  }
+
+  const contextSummary = buildContextSummary(prompt, options);
+  if (contextSummary) {
+    parts.push({ type: "input_text", text: contextSummary });
+  }
+
+  for (const paste of getSeparatePastes(prompt, options)) {
+    parts.push({ type: "input_text", text: paste.content });
+  }
+
+  const includePlaceholders = options.includeFilePlaceholders ?? true;
+  for (const att of prompt.attachments ?? []) {
+    if (!isFileAttachment(att)) continue;
+    const resolved = resolveFileUrl(att, options);
+    if (resolved.status === "unsafe") {
+      const notice = handleUnsafeUrl(att, options);
+      if (notice) parts.push({ type: "input_text", text: notice });
+      continue;
+    }
+    if (resolved.status !== "ok") {
+      if (includePlaceholders) {
+        parts.push({ type: "input_text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+
+    const inline = resolveInlineText(att, resolved.url, options);
+    if (inline) {
+      if (inline.kind === "text") {
+        parts.push({ type: "input_text", text: wrapInlineText(inline) });
+      } else if (includePlaceholders) {
+        parts.push({ type: "input_text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+
+    if (resolved.isImage) {
+      parts.push({
+        type: "input_image",
+        image_url: resolved.url,
+        detail: options.imageDetail ?? "auto",
+      });
+    } else if (resolved.url.toLowerCase().startsWith("data:")) {
+      parts.push({
+        type: "input_file",
+        filename: cleanLabel(att.name) || "attachment",
+        file_data: resolved.url,
+      });
+    } else {
+      parts.push({ type: "input_file", file_url: resolved.url });
     }
   }
 
@@ -482,6 +820,20 @@ export function toAnthropicContentBlocks(
     }
     if (resolved.status !== "ok") {
       if (includePlaceholders) {
+        blocks.push({ type: "text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
+
+    const inline = resolveInlineText(att, resolved.url, options);
+    if (inline) {
+      if (inline.kind === "text") {
+        blocks.push({
+          type: "document",
+          source: { type: "text", media_type: "text/plain", data: inline.body },
+          title: inline.name,
+        });
+      } else if (includePlaceholders) {
         blocks.push({ type: "text", text: formatFilePlaceholder(att) });
       }
       continue;
@@ -576,8 +928,12 @@ export type VercelAIUIMessagePart = VercelAIUITextPart | VercelAIUIFilePart;
  * `useChat().sendMessage(message)`.
  */
 export interface VercelAIUIMessage {
+  /** Set when `options.id` is given. */
+  id?: string;
   role: "user" | "assistant" | "system";
   parts: VercelAIUIMessagePart[];
+  /** Set when `options.metadata` is given. */
+  metadata?: unknown;
 }
 
 /**
@@ -597,7 +953,7 @@ export interface VercelAIUIMessage {
  */
 export function toVercelAIUIMessage(
   prompt: PromptSerializerInput,
-  options: PromptSerializerOptions = {},
+  options: VercelAIUIMessageOptions = {},
 ): VercelAIUIMessage {
   const parts: VercelAIUIMessagePart[] = [];
 
@@ -629,6 +985,15 @@ export function toVercelAIUIMessage(
       }
       continue;
     }
+    const inline = resolveInlineText(att, resolved.url, options);
+    if (inline) {
+      if (inline.kind === "text") {
+        parts.push({ type: "text", text: wrapInlineText(inline) });
+      } else if (includePlaceholders) {
+        parts.push({ type: "text", text: formatFilePlaceholder(att) });
+      }
+      continue;
+    }
     parts.push({
       type: "file",
       mediaType: getFileMimeType(att),
@@ -637,7 +1002,12 @@ export function toVercelAIUIMessage(
     });
   }
 
-  return { role: options.role ?? "user", parts };
+  return {
+    ...(options.id !== undefined ? { id: options.id } : {}),
+    role: options.role ?? "user",
+    parts,
+    ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
+  };
 }
 
 /** Options for `readAttachmentsAsDataUrls`. */
@@ -649,6 +1019,32 @@ export interface ReadAttachmentsAsDataUrlsOptions {
    * can emit as real content: raster images, PDF, JSON, plain text, Markdown, CSV.
    */
   filter?: (file: FileAttachment) => boolean;
+  /**
+   * Stop inlining once the inlined files would exceed this many bytes in total
+   * (default: unlimited). Files are considered in attachment order; a file that
+   * does not fit is skipped (left unchanged) and smaller later files may still fit.
+   */
+  maxTotalBytes?: number;
+  /** Maximum number of files read in parallel (default: `4`). */
+  concurrency?: number;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  const size = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 1));
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return results;
 }
 
 const INLINEABLE_MIME_RE =
@@ -705,18 +1101,95 @@ export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>
   options: ReadAttachmentsAsDataUrlsOptions = {},
 ): Promise<T> {
   const maxBytes = options.maxBytes ?? 20 * 1024 * 1024;
+  const maxTotalBytes = options.maxTotalBytes ?? Number.POSITIVE_INFINITY;
   const filter = options.filter ?? isInlineableAttachment;
   const attachments = prompt.attachments ?? [];
-  const next = await Promise.all(
-    attachments.map(async (att): Promise<PromptAttachment> => {
-      if (!isFileAttachment(att) || !att.file || att.dataUrl) return att;
-      if (att.file.size > maxBytes || !filter(att)) return att;
+
+  // Decide up front (in attachment order) which files are read, so the total
+  // budget is deterministic regardless of read timing.
+  let budget = maxTotalBytes;
+  const selected = attachments.map((att) => {
+    if (!isFileAttachment(att) || !att.file || att.dataUrl) return false;
+    if (!(att.file.size <= maxBytes) || !filter(att)) return false;
+    if (att.file.size > budget) return false;
+    budget -= att.file.size;
+    return true;
+  });
+
+  const next = await mapWithConcurrency(
+    attachments,
+    options.concurrency ?? 4,
+    async (att, index): Promise<PromptAttachment> => {
+      if (!selected[index] || !isFileAttachment(att) || !att.file) return att;
       try {
         return { ...att, dataUrl: await readFileAsDataUrl(att.file, getFileMimeType(att)) };
       } catch {
         return att;
       }
-    }),
+    },
+  );
+  return { ...prompt, attachments: next };
+}
+
+/** Result accepted from an `uploadAttachments` uploader. */
+export type AttachmentUploadResult = string | { url: string } | null | undefined;
+
+/** Options for `uploadAttachments`. */
+export interface UploadAttachmentsOptions {
+  /** Maximum number of uploads in flight (default: `3`). */
+  concurrency?: number;
+  /**
+   * Decide which attachments are uploaded. Defaults to file attachments with a
+   * `File` that do not already carry a `dataUrl` or string `meta.url`.
+   */
+  filter?: (file: FileAttachment) => boolean;
+  /** Called when an upload throws or returns an unsafe/invalid URL (the attachment is left unchanged). */
+  onError?: (file: FileAttachment, error: unknown) => void;
+}
+
+/**
+ * Upload attachments with your own function (S3 presigned URL, Vercel Blob, etc.)
+ * and return a copy of `prompt` whose uploaded files carry the hosted URL in
+ * `meta.url`, which every serializer sends instead of a browser-local `blob:`
+ * preview. Returned URLs must be `https:`/`http:` (validated with `sanitizeUrl`);
+ * anything else is reported to `onError` and ignored. Never mutates the input.
+ *
+ * @example
+ * ```ts
+ * const ready = await uploadAttachments(payload, async (att) => (await putBlob(att.file!)).url);
+ * sendMessage(toVercelAIUIMessage(ready));
+ * ```
+ */
+export async function uploadAttachments<T extends PromptSerializerInput>(
+  prompt: T,
+  upload: (file: FileAttachment & { file: File }) => Promise<AttachmentUploadResult> | AttachmentUploadResult,
+  options: UploadAttachmentsOptions = {},
+): Promise<T> {
+  const filter =
+    options.filter ??
+    ((file: FileAttachment) => !file.dataUrl && typeof file.meta?.url !== "string");
+  const attachments = prompt.attachments ?? [];
+  const next = await mapWithConcurrency(
+    attachments,
+    options.concurrency ?? 3,
+    async (att): Promise<PromptAttachment> => {
+      if (!isFileAttachment(att) || !att.file || !filter(att)) return att;
+      try {
+        const result = await upload(att as FileAttachment & { file: File });
+        const raw = typeof result === "string" ? result : result?.url;
+        const lower = typeof raw === "string" ? stripSchemeObfuscation(raw).toLowerCase() : "";
+        const safe =
+          lower.startsWith("https://") || lower.startsWith("http://") ? sanitizeUrl(raw) : null;
+        if (!safe) {
+          options.onError?.(att, new TypeError(`Upload returned no safe http(s) URL for "${att.name}".`));
+          return att;
+        }
+        return { ...att, meta: { ...(att.meta ?? {}), url: safe } };
+      } catch (error) {
+        options.onError?.(att, error);
+        return att;
+      }
+    },
   );
   return { ...prompt, attachments: next };
 }
