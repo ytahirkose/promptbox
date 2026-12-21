@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-21
+
+### Added
+- **`<PromptBox.SubmitButton />`** (`PromptBoxSubmitButton`): an accessible send button. It is disabled unless `state.canSubmit`. While `state.canStop` is true it becomes a stop control (`stopWhenStreaming`, default `true`). It exposes `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`, and a render prop `({ status, canSubmit, isStopAction })`.
+- **`<PromptBox.AttachButton />`** (`PromptBoxAttachButton`): a native file-picker button with a hidden `<input type="file">`. `accept` defaults to the composer's `accept`, and `multiple` defaults to `maxFiles !== 1`. Picked files go through the same validation as paste and drop.
+- `engine.addFiles(files)`, plus `addFiles()` and `focus()` on `usePromptBox`.
+- `createFileAttachments(fileList)`: converts `FileList` / `File[]` into `FileAttachment`s.
+- **`submitMode?: "enter" | "mod-enter" | "none"`** option, and `engine.getSubmitMode()`. `"mod-enter"` keeps `Enter` for newlines and sends on `Cmd/Ctrl+Enter`. The default `"enter"` mode now also submits on `Cmd/Ctrl+Enter`. `submitOnEnter: false` still means `"none"`.
+- `PromptEngineState.canSubmit`: accounts for disabled, empty, pending-submit, streaming, `allowEmptySubmit` and `allowConcurrentSubmit`.
+- `PromptEngineState.canStop`: `isStreaming` and an `onStop` handler.
+- **`toVercelAIUIMessage(payload)`**: an AI SDK 5+ UI message (`{ role, parts: [text, FileUIPart] }`) ready for `useChat().sendMessage()`.
+- **`readAttachmentsAsDataUrls(payload, { maxBytes, filter })`** and `readFileAsDataUrl(blob)`: inline attachment bytes as `data:` URLs so remote models receive the file instead of an unreachable `blob:` URL. The default filter covers raster images, PDF, JSON, text, Markdown and CSV, up to 20 MiB.
+- `FileAttachment.dataUrl`: every serializer now prefers it over `previewUrl`.
+- `loadingContent` prop on `<PromptBox.Popover>`.
+- `promptbox/llms-full.txt` package export.
+
+### Fixed
+- **AI SDK 5+ compatibility**: `toVercelAIMessage()` image and file parts now carry `mediaType`. AI SDK 5 renamed `mimeType` to `mediaType` and requires it on file parts. The legacy `mimeType` is still emitted for AI SDK 4.
+- **Security – `sanitizeUrl({ allowRelative: true })`**: now rejects backslash "relative" URLs such as `/\evil.example/x.png`. Browsers normalise these to protocol-relative `//evil.example`, so attachment previews could load third-party images.
+- `insertToken()` and `selectTriggerItem()` now clone the inserted token. Before, mutating the caller's token object, or a trigger item's `meta`/`data`, silently changed editor state.
+- `cloneToken()` no longer adds an explicit `meta: undefined` key to mentions and commands without metadata.
+- `UndoStack` / `maxUndoStack`: `NaN` and `Infinity` capacities previously made the undo stack unbounded. They now fall back to the default of 100.
+
+### Changed
+- Dev tooling: vitest `^4.1.12` and a patched esbuild. `npm audit` now reports 0 vulnerabilities, down from 2 critical, 1 moderate and 1 low, all dev-only.
+- CI now runs `npm ci` on Node 20, 22 and 24, plus `npm run size`, `npm pack --dry-run` and `npm audit --audit-level=high`. The Pages deploy uses `npm ci` on Node 22.
+- Docs, `llms.txt`, `llms-full.txt`, `AGENTS.md`, `skills/promptbox/SKILL.md`, the shadcn registry block and the demo now use `SubmitButton` / `AttachButton` and show the `useChat` recipe.
+- Measured bundle size (min+gzip) is ~16.8 KB core and ~24.2 KB React. Before this release it was 16.0 KB and 23.4 KB; the older README figures were stale.
+
 ## [1.4.1] - 2026-12-21
 
 ### Security & Fixes

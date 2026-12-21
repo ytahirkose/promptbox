@@ -1,6 +1,6 @@
-# promptbox (v1.4.0)
+# promptbox (v1.5.0)
 
-> Zero-dependency headless AI prompt composer (~15.6 KB min+gzip core / ~22.8 KB min+gzip with React) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`), streaming/stop ergonomics (`<PromptBox.StopButton />`), IME/CJK safety, async rollback, and shell-style sent-prompt history.
+> Zero-dependency headless AI prompt composer (~16.8 KB min+gzip core / ~24.2 KB min+gzip with React) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`), send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -12,8 +12,8 @@
 
 ## Entrypoints
 
-- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `createWebSpeechDictation`, `isWebSpeechSupported`, `toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `sanitizeUrl`, `estimatePromptTokens`, `estimateTextTokens`, `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
-- `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.TokenPreview`, `PromptBoxTokenPreview`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `PromptBox.VoiceButton`, `PromptBoxVoiceButton`, `PromptBox.StopButton`, `PromptBoxStopButton`, `usePromptBox`, `usePromptBoxContext`).
+- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `createWebSpeechDictation`, `isWebSpeechSupported`, `toVercelAIUIMessage`, `toVercelAIMessage`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `createFileAttachments`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `sanitizeUrl`, `estimatePromptTokens`, `estimateTextTokens`, `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
+- `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.TokenPreview`, `PromptBoxTokenPreview`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `PromptBox.VoiceButton`, `PromptBoxVoiceButton`, `PromptBox.StopButton`, `PromptBoxStopButton`, `PromptBox.SubmitButton`, `PromptBoxSubmitButton`, `PromptBox.AttachButton`, `PromptBoxAttachButton`, `usePromptBox`, `usePromptBoxContext`).
 
 ## Key Options (`PromptBoxOptions`)
 
@@ -23,6 +23,7 @@
 - `maxSentHistory?: number` (alias taking precedence over `maxHistory`; default: `50`; `0` disables recording).
 - `isStreaming?: boolean` (default: `false`), `onStop?: () => void` — guards double submit on `Enter`/`submit()` while streaming, enables `Escape` -> `onStop` when popover/preview are closed, and activates `<PromptBox.StopButton />`.
 - `value?: string`, `defaultValue?: string`, `initialValue?: string`, `initialTokens?: PromptToken[]`, `initialHistory?: readonly (string | PromptToken[])[]`.
+- `submitMode?: "enter" | "mod-enter" | "none"` (default `"enter"`; `"none"` when `submitOnEnter: false`). `"mod-enter"`: Enter = newline, Cmd/Ctrl+Enter = submit.
 - `disabled?: boolean`, `readOnly?: boolean`.
 - `clearOnSubmit?: boolean | "always"` (default: `true`; restores pre-submit state if `onSubmit` throws or returns/resolves `false`).
 - `allowConcurrentSubmit?: boolean` (default: `false`).
@@ -33,24 +34,30 @@
 ## Styling Hooks (`data-*`)
 
 - Root: `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`.
-- Controls: `data-promptbox-voice`, `data-listening`, `data-supported`, `data-interim`, `data-state`, `data-promptbox-stop`, `data-promptbox-trigger`.
+- Controls: `data-promptbox-submit` + `data-status="ready|submitting|streaming"` + `data-action="submit|stop"`, `data-promptbox-attach`, `data-promptbox-voice`, `data-listening`, `data-supported`, `data-interim`, `data-state`, `data-promptbox-stop`, `data-promptbox-trigger`.
 - Popover & Options: `data-open`, `data-loading`, `data-active`, `data-placement="top|bottom"`, `aria-selected`.
 - Overlay & Attachments: `data-highlight-overlay`, `data-promptbox-token-id`, `data-promptbox-token-preview`, `data-token-kind="mention|command|paste|attachment"`, `data-paste-kind`, `data-attachment-preview`.
 
-## Quick React Example (v1.4.0)
+## Engine State (`PromptEngineState`, highlights)
+
+- `canSubmit` (disabled/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
+
+## Quick React Example (v1.5.0, Vercel AI SDK `useChat`)
 
 ```tsx
-import { toVercelAIMessage } from "promptbox";
+import { useChat } from "@ai-sdk/react";
+import { readAttachmentsAsDataUrls, toVercelAIUIMessage } from "promptbox";
 import { PromptBox } from "promptbox/react";
 
+const { sendMessage, status, stop } = useChat();
+
 <PromptBox
-  isStreaming={isStreaming}
+  isStreaming={status === "submitted" || status === "streaming"}
   onStop={stop}
-  maxSentHistory={50}
+  accept="image/*,.pdf"
   triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]}
   onSubmit={async (payload) => {
-    const msg = toVercelAIMessage(payload, { includeContext: true });
-    await sendMessage(msg);
+    await sendMessage(toVercelAIUIMessage(await readAttachmentsAsDataUrls(payload)));
   }}
 >
   <PromptBox.Attachments />
@@ -59,8 +66,9 @@ import { PromptBox } from "promptbox/react";
     <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask AI..." />
   </div>
   <div className="flex items-center gap-2">
+    <PromptBox.AttachButton />
     <PromptBox.VoiceButton />
-    <PromptBox.StopButton hideWhenIdle />
+    <PromptBox.SubmitButton />
   </div>
   <PromptBox.Popover portal />
   <PromptBox.TokenPreview portal />
@@ -70,9 +78,14 @@ import { PromptBox } from "promptbox/react";
 ## AI SDK Multimodal Serializers
 
 ```ts
-import { toVercelAIMessage, toOpenAIContentParts, toAnthropicContentBlocks } from "promptbox";
+import {
+  readAttachmentsAsDataUrls, toVercelAIUIMessage, toVercelAIMessage,
+  toOpenAIContentParts, toAnthropicContentBlocks,
+} from "promptbox";
 
-const vercelMsg = toVercelAIMessage(payload, { includeContext: true });
+const ready = await readAttachmentsAsDataUrls(payload); // sets attachment.dataUrl (images/PDF/text, <= 20 MiB)
+const uiMsg = toVercelAIUIMessage(ready);      // client: useChat().sendMessage(uiMsg)
+const vercelMsg = toVercelAIMessage(ready, { includeContext: true }); // server: streamText({ messages }) (AI SDK 5+ mediaType)
 const openaiParts = toOpenAIContentParts(payload, { imageDetail: "high" });
 const anthropicBlocks = toAnthropicContentBlocks(payload);
 // Unsafe URLs (javascript:, vbscript:, data:text/html, data:image/svg+xml) are rejected;
@@ -98,4 +111,6 @@ dictation.start();
 2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**.
 3. **DO NOT add horizontal padding/margin to `[data-token-kind]` inside `<PromptBox.HighlightOverlay />`**.
 4. **DO NOT read `displayText` for LLM prompts**: always submit `payload.text` (or pass `payload` to `toVercelAIMessage` / `toOpenAIContentParts` / `toAnthropicContentBlocks`).
-5. **DO NOT assume `blob:` URLs work in remote LLM APIs**: pass a `resolveAttachmentUrl` uploading/returning `https://` or `data:` URLs.
+5. **DO NOT assume `blob:` URLs work in remote LLM APIs**: call `readAttachmentsAsDataUrls(payload)` first, or pass a `resolveAttachmentUrl` returning `https://` / `data:` URLs.
+6. **DO NOT hand-build send/stop or file-picker buttons**: use `<PromptBox.SubmitButton />` (reads `state.canSubmit` / `state.canStop`) and `<PromptBox.AttachButton />` (validated by `accept`, `maxFileSize`, `maxFiles`).
+7. **DO NOT pass `toVercelAIMessage()` output to `useChat().sendMessage`**: that is a model message; use `toVercelAIUIMessage()`.

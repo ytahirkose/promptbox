@@ -6,12 +6,16 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [20, 22, 24]
 
     steps:
       - name: Checkout
@@ -21,9 +25,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
@@ -36,3 +41,12 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Bundle size
+        run: npm run size
+
+      - name: Check published tarball
+        run: npm pack --dry-run
+
+      - name: Audit runtime + dev dependencies
+        run: npm audit --audit-level=high

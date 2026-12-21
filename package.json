@@ -1,7 +1,7 @@
 {
   "name": "promptbox",
-  "version": "1.4.1",
-  "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, HighlightOverlay, voice dictation, multimodal AI SDK serializers, streaming/stop ergonomics, IME safety, and undo/redo.",
+  "version": "1.5.0",
+  "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, send/stop SubmitButton, file picker, voice dictation, Vercel AI SDK (useChat UI + model messages), OpenAI and Anthropic serializers, IME safety, and undo/redo.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -28,6 +28,7 @@
       }
     },
     "./llms.txt": "./llms.txt",
+    "./llms-full.txt": "./llms-full.txt",
     "./package.json": "./package.json"
   },
   "files": [
@@ -70,7 +71,13 @@
     "openai",
     "anthropic",
     "multimodal",
-    "streaming"
+    "streaming",
+    "ai-sdk",
+    "usechat",
+    "chat-composer",
+    "prompt-input",
+    "file-upload",
+    "autocomplete"
   ],
   "author": {
     "name": "Yasar Tahir Kose",

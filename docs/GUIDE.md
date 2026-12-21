@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.4.0** — zero-dependency headless AI prompt composer (`~15.9 KB` min+gzip core / `~23.4 KB` min+gzip with React 18/19 bindings).
+Complete guide for **`promptbox` v1.5.0** — zero-dependency headless AI prompt composer (`~16.8 KB` min+gzip core / `~24.2 KB` min+gzip with React 18/19 bindings).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.4.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~15.9 KB core / ~23.4 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~16.8 KB core / ~24.2 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -21,8 +21,8 @@ Complete guide for **`promptbox` v1.4.0** — zero-dependency headless AI prompt
 | `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
 | `ArrowUp`/`ArrowDown` history + draft | Manual | Manual | Manual | **Built-in (`maxSentHistory`, preserves chips)** |
 | Voice dictation (`Web Speech`) | Manual | Manual | Plugin | **Built-in (`createWebSpeechDictation`, `<PromptBox.VoiceButton />`)** |
-| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`)** |
-| Streaming / Stop ergonomics | Manual | Manual | Manual | **Built-in (`isStreaming`, `onStop`, `<PromptBox.StopButton />`)** |
+| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`)** |
+| Streaming / Stop ergonomics | Manual | Manual | Manual | **Built-in (`isStreaming`, `onStop`, `<PromptBox.SubmitButton />` send/stop toggle, `<PromptBox.StopButton />`)** |
 | Failed async `onSubmit` rollback | Manual | Manual | Manual | **Built-in (`isSubmitting` + restore)** |
 | Email / URL non-trigger (`a@b.com`) | Manual regex | Manual | Plugin config | **Built-in boundary check** |
 | React 18/19 + `<StrictMode>` + SSR | Yes | Hydration mismatches | Heavy setup | **Yes (`useSyncExternalStore`)** |
@@ -93,7 +93,7 @@ export function AiPromptBar({
       onSubmit={onSend}
       className="relative rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm transition data-[disabled=true]:opacity-60 data-[dragging=true]:border-blue-500 data-[dragging=true]:bg-blue-50/40 dark:border-zinc-800 dark:bg-zinc-950"
     >
-      {({ submit, state }) => (
+      {() => (
         <>
           <PromptBox.Attachments className="mb-2 flex flex-wrap gap-1.5 empty:hidden" />
 
@@ -123,14 +123,11 @@ export function AiPromptBar({
               </PromptBox.Trigger>
             </div>
 
-            <button
-              type="button"
-              disabled={state.isEmpty || state.isSubmitting}
-              onClick={() => submit()}
-              className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
-            >
-              {state.isSubmitting ? "Sending..." : "Send"}
-            </button>
+            <PromptBox.SubmitButton className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40 data-[action=stop]:bg-red-600 dark:bg-zinc-100 dark:text-zinc-900">
+              {({ status, isStopAction }) =>
+                isStopAction ? "Stop" : status === "submitting" ? "Sending..." : "Send"
+              }
+            </PromptBox.SubmitButton>
           </div>
 
           <PromptBox.Popover
@@ -195,10 +192,11 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 
 | Shortcut / Key | Behavior |
 | --- | --- |
-| `Enter` | Select active popover item (when open) or submit prompt (when closed) |
-| `Shift + Enter` | Insert newline |
+| `Enter` | Select active popover item (when open) or submit prompt (when closed; `submitMode="enter"`, the default) |
+| `Cmd/Ctrl + Enter` | Submit (`submitMode="enter"` or `"mod-enter"`) |
+| `Shift + Enter` | Insert newline (with `submitMode="mod-enter"`, plain `Enter` also inserts a newline) |
 | `Tab` | Select active popover item when trigger menu is open |
-| `Escape` | Dismiss trigger popover without modifying text |
+| `Escape` | Dismiss trigger popover / token preview; otherwise call `onStop` while streaming |
 | `ArrowUp` / `ArrowDown` | Navigate popover items (when open) or submitted prompt history (at top/bottom line, preserving chips & draft) |
 | `ArrowLeft` / `ArrowRight` | Snap cleanly outside atomic `@mention` / `/command` / `paste` chip boundaries |
 | `Backspace` / `Delete` | Delete entire atomic chip in one keystroke when adjacent |
@@ -210,6 +208,7 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 - **Submit errors are surfaced**: pass `onSubmitError({ reason: "error" | "cancelled", error, payload, restored })` to handle failures (e.g. show a toast or retry with `payload`). Without it, thrown/rejected errors are logged via `console.error`; `submit()` never rethrows.
 - **Preview URL cleanup**: after a cleared submission settles successfully, `blob:` `previewUrl`s of the submitted attachments are revoked (use `payload.attachments[i].file` for uploads). Set `revokePreviewUrlsOnSubmit: false` if you keep rendering those URLs (you then own revocation).
 - **Enter with an open popover but nothing to select** (async results loading or "No matches") dismisses the popover instead of submitting the raw `@query`; press Enter again to submit.
+- **File picker**: `<PromptBox.AttachButton />` (or `addFiles(fileList)` / `createFileAttachments(fileList)`) runs picked files through the same validation as paste and drop.
 - **File & clipboard handling**: Configure `accept`, `maxFileSize`, `maxFiles`, `onFilesAdded`, and `onFileRejected`. Image `blob:` preview URLs are revoked automatically on removal, `clear({ clearAttachments: true })`, and `destroy()`. Synthetic filename text accompanying pasted clipboard images is deduped via `shouldSkipSyntheticFilenamePaste`.
 
 ---
@@ -218,7 +217,7 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 
 ### `<PromptBox>`
 Accepts all `PromptBoxOptions` plus `engine?: PromptEngine`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`, and `children` (`ReactNode | ((ctx: UsePromptBoxReturn) => ReactNode)`).
-Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`.
+Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`.
 
 ### `<PromptBox.Input>`
 Props: `autoResize?: boolean` (default `true`), `minRows?: number`, `maxRows?: number` (default `8`), plus standard `<textarea>` attributes. Exposes ARIA `role="combobox"`, `aria-expanded`, `aria-controls`, `aria-activedescendant`.
@@ -233,14 +232,23 @@ Floating/anchored inspection card rendered when `activePreviewToken` is set (sup
 Props: `char?: string` (default `"@"`). Exposes `data-promptbox-trigger="true"`, `data-active="true|false"`, `aria-pressed`.
 
 ### `<PromptBox.Popover>`
-Props: `portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`, `children` render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.
+Props: `portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`, `loadingContent?: ReactNode`, `children` render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.
 Automatically exposes CSS vars `--promptbox-caret-top`, `--promptbox-caret-left`, `--promptbox-caret-height`, handles outside-click dismiss, `onMouseMove` hover sync, and `scrollIntoView({ block: "nearest" })`.
 
 ### `<PromptBox.Attachments>` & `<PromptBox.Chip>`
 `<PromptBox.Attachments showTokens={true}>` renders inline atomic chips, tray `PasteAttachment` items (Preview / Expand / Remove), and `<img>` file thumbnails, or accepts a render-prop `{ tokens, attachments, removeToken, expandPaste, removeAttachment }`.
 
+### `<PromptBox.SubmitButton>`
+Send button. Disabled unless `state.canSubmit` (non-empty text/attachments, not disabled, no pending submit, not streaming). With `stopWhenStreaming` (default `true`) it turns into a stop control while `state.canStop` (`isStreaming` + `onStop`). Exposes `data-promptbox-submit`, `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`; children may be a render prop `({ status, canSubmit, isStopAction })`.
+
+### `<PromptBox.AttachButton>`
+Opens a hidden `<input type="file">` (`accept` defaults to the composer's `accept`; `multiple` defaults to `maxFiles !== 1`; extra `inputProps`) and adds picked files via `addFiles()`.
+
+### `<PromptBox.StopButton>` & `<PromptBox.VoiceButton>`
+Standalone stop control (`hideWhenIdle`) and Web Speech / custom `DictationAdapter` dictation toggle.
+
 ### `usePromptBox(options)`
-Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getRootProps, getInputProps, submit, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
+Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 ---
 
@@ -277,5 +285,41 @@ const payload = engine.submit(); // { text, displayText, tokens, mentions, comma
 Core exports include:
 - **Engine**: `createPromptEngine`, `PromptEngine`
 - **Token stream**: `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `serializeTokens`, `getDisplayText`, `getTokenSpans`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `normalizeTokens`, `cloneToken`, `cloneTokens`, `countLines`
-- **Paste & files**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `normalizePastedText`, `isPasteAttachment`, `isFileAttachment`
+- **Paste & files**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `createFileAttachments`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `normalizePastedText`, `isPasteAttachment`, `isFileAttachment`
 - **Triggers, caret & history**: `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`
+
+---
+
+## Recipe: Vercel AI SDK `useChat` (AI SDK 5+)
+
+```tsx
+"use client";
+import { useChat } from "@ai-sdk/react";
+import { readAttachmentsAsDataUrls, toVercelAIUIMessage } from "promptbox";
+import { PromptBox } from "promptbox/react";
+
+export function Composer() {
+  const { sendMessage, status, stop } = useChat();
+  return (
+    <PromptBox
+      isStreaming={status === "submitted" || status === "streaming"}
+      onStop={stop}
+      accept="image/*,.pdf,.txt,.md,.csv,.json"
+      onSubmit={async (payload) => {
+        // Reads each attachment's File into a data: URL (images, PDF, text; <= 20 MiB by default).
+        const ready = await readAttachmentsAsDataUrls(payload);
+        await sendMessage(toVercelAIUIMessage(ready)); // { role: "user", parts: [text, FileUIPart...] }
+      }}
+    >
+      <PromptBox.Attachments />
+      <PromptBox.Input placeholder="Ask anything…" />
+      <PromptBox.AttachButton />
+      <PromptBox.SubmitButton />
+    </PromptBox>
+  );
+}
+```
+
+- On the server use `convertToModelMessages(messages)` as usual. If you build model messages yourself, `toVercelAIMessage(ready)` emits `{ type: "image" | "file", ..., mediaType }` parts (with legacy `mimeType` kept for AI SDK 4).
+- Files that should not be inlined (large videos, archives) stay as text placeholders (`[Attached file: name (type)]`). Upload them yourself and supply `resolveAttachmentUrl: (file) => uploadedUrls.get(file.id)`.
+- `toOpenAIContentParts(ready)` and `toAnthropicContentBlocks(ready)` pick up the same inlined data (base64 image / PDF document blocks).
