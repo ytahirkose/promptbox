@@ -19,6 +19,7 @@ import {
   toOpenAIContentParts,
   toVercelAIMessage,
 } from "../index.js";
+import { parseBase64DataUrl } from "../core/url.js";
 import type {
   DictationAdapter,
   DictationCallbacks,
@@ -287,6 +288,14 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
     expect(sanitizeUrl("blob:https://example.com/123", { allowBlob: true })).toBe(
       "blob:https://example.com/123",
     );
+    expect(sanitizeUrl("blob:null/550e8400-e29b-41d4-a716-446655440000", { allowBlob: true })).toBe(
+      "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    );
+    expect(parseBase64DataUrl("https://evil.com/;base64,abc")).toBeNull();
+    expect(parseBase64DataUrl("data:image/png;base64,AAAA")).toEqual({
+      mimeType: "image/png",
+      data: "AAAA",
+    });
     expect(sanitizeUrl("/uploads/a.png", { allowRelative: true })).toBe("/uploads/a.png");
     expect(sanitizeUrl("//evil.com/a.png", { allowRelative: true })).toBeNull();
 
@@ -296,6 +305,8 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
       "  java\tscript:alert(1)",
       "java\nscript:alert(1)",
       "vbscript:msgbox(1)",
+      "blob:javascript:alert(1)",
+      "blob:data:text/html,hi",
       "data:text/html,<script>alert(1)</script>",
       "data:image/svg+xml;base64,PHN2Zz4=",
       "data:application/xhtml+xml,<html/>",

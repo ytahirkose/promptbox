@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-21
+
+### Security & Fixes
+- **Strict `blob:` & `data:` URI validation (`src/core/url.ts`):** `sanitizeUrl()` now validates `blob:` URLs via `new URL()` and rejects spoofed nested schemes (e.g. `blob:javascript:`, `blob:vbscript:`, `blob:data:`, `blob:file:`, `blob:blob:`) while remaining compatible with synthetic `blob:<id>` test mocks; `parseBase64DataUrl()` verifies the `data:` prefix before slicing.
+- **Demo:** Updated demo version labels and CDN URLs to `v1.4.1`.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "promptbox",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, HighlightOverlay, voice dictation, multimodal AI SDK serializers, streaming/stop ergonomics, IME safety, and undo/redo.",
   "type": "module",
   "main": "./dist/index.cjs",

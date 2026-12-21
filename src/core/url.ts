@@ -70,6 +70,19 @@ export function sanitizeUrl(
 
   if (lower.startsWith("blob:")) {
     if (!options.allowBlob || hasControl) return null;
+    const inner = compact.slice(5).toLowerCase();
+    if (inner.length === 0) return null;
+    if (/^(?:https?:\/\/|null\/)/.test(inner)) {
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === "blob:" ? trimmed : null;
+      } catch {
+        return null;
+      }
+    }
+    // Reject spoofed nested schemes (e.g. blob:javascript:, blob:data:, blob:file:, blob:blob:)
+    // while keeping synthetic blob:<id> test mocks (e.g. blob:thumb-1) working.
+    if (inner.includes(":")) return null;
     return trimmed;
   }
 
@@ -94,6 +107,9 @@ export function sanitizeUrl(
 export function parseBase64DataUrl(
   dataUrl: string,
 ): { mimeType: string; data: string } | null {
+  if (typeof dataUrl !== "string" || dataUrl.slice(0, 5).toLowerCase() !== "data:") {
+    return null;
+  }
   const commaIdx = dataUrl.indexOf(",");
   if (commaIdx === -1) return null;
   const header = dataUrl.slice(5, commaIdx);
