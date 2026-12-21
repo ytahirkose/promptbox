@@ -12,6 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +34,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Typecheck docs examples against real AI SDK types
+        run: npm run typecheck:types
+
       - name: Lint
         run: npm run lint
 
@@ -42,11 +46,56 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Dist smoke (ESM + CJS + SSR)
+        run: npm run smoke
+
       - name: Bundle size
         run: npm run size
 
       - name: Check published tarball
         run: npm pack --dry-run
 
+      - name: Lint package (publint)
+        run: npx --yes publint@0.3
+
+      - name: Check types resolution (attw)
+        run: npx --yes @arethetypeswrong/cli@0.18 --pack . --exclude-entrypoints llms.txt llms-full.txt --profile node16
+
       - name: Audit runtime + dev dependencies
         run: npm audit --audit-level=high
+
+      - name: Upload dist for Node 18 smoke
+        if: matrix.node-version == 22
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 1
+
+  # `engines.node` is >=18. The dev toolchain (vitest 4) needs Node 20+, so Node 18
+  # runs the dist smoke test against the build produced above.
+  node18-smoke:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 18
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: npm
+
+      - name: Install dependencies (no scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Dist smoke on Node 18
+        run: npm run smoke

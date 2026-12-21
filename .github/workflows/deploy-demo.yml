@@ -7,6 +7,10 @@ on:
       - 'demo/**'
       - 'src/**'
       - 'package.json'
+      - 'llms.txt'
+      - 'llms-full.txt'
+      - 'AGENTS.md'
+      - 'registry/**'
       - '.github/workflows/deploy-demo.yml'
   workflow_dispatch:
 
@@ -42,6 +46,10 @@ jobs:
           mkdir -p _site
           cp -r demo/* _site/
           cp -r dist _site/dist
+          # Agent-facing docs served from the site root (https://<pages>/llms.txt).
+          cp llms.txt llms-full.txt AGENTS.md _site/
+          mkdir -p _site/registry
+          cp registry/*.json _site/registry/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

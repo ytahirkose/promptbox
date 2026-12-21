@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "promptbox",
+  "description": "Zero-dependency headless React AI prompt composer: @mentions, /commands, paste-collapse, attachments, voice, send/stop, and Vercel AI SDK / OpenAI / Anthropic / MCP serializers.",
+  "folders": ["docs"],
+  "excludeFolders": ["src/__tests__", "demo", "dist", "node_modules", "type-tests"],
+  "excludeFiles": ["CHANGELOG.md"],
+  "rules": [
+    "Send payload.text (not displayText) to models; it expands collapsed pastes and canonical mention values.",
+    "Call readAttachmentsAsDataUrls(payload) (or uploadAttachments) before serializing: blob: previews never reach a server.",
+    "Use toVercelAIUIMessage for useChat().sendMessage and toVercelAIMessage for streamText model messages.",
+    "Use toOpenAIResponsesContent for the OpenAI Responses API and toOpenAIContentParts for Chat Completions.",
+    "Import React components from promptbox/react and everything else from promptbox."
+  ]
+}
