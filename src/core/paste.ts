@@ -193,6 +193,7 @@ export function analyzePaste(
  */
 export function extractFilesFromClipboard(
   dataTransfer: DataTransfer | null | undefined,
+  options?: CreateFileAttachmentsOptions,
 ): FileAttachment[] {
   if (!dataTransfer) return [];
 
@@ -222,7 +223,50 @@ export function extractFilesFromClipboard(
     }
   }
 
-  return createFileAttachments(collected);
+  return createFileAttachments(collected, options);
+}
+
+const EXTENSION_MIME_TYPES: Readonly<Record<string, string>> = {
+  md: "text/markdown",
+  markdown: "text/markdown",
+  txt: "text/plain",
+  log: "text/plain",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  json: "application/json",
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+};
+
+/**
+ * Infer a MIME type from a file name's extension (e.g. `notes.md` -> `text/markdown`).
+ * Covers common prompt attachments (text, Markdown, CSV/TSV, JSON, PDF, images);
+ * returns `undefined` for unknown or missing extensions.
+ */
+export function inferMimeTypeFromName(name: string | null | undefined): string | undefined {
+  if (typeof name !== "string") return undefined;
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(EXTENSION_MIME_TYPES, ext)
+    ? EXTENSION_MIME_TYPES[ext]
+    : undefined;
+}
+
+/** Options for `createFileAttachments` / `extractFilesFromClipboard`. */
+export interface CreateFileAttachmentsOptions {
+  /**
+   * Infer the MIME type from the file extension when the browser reports an empty
+   * `File.type` (default: `true`). Known types reported by the browser are never changed.
+   */
+  inferMimeType?: boolean;
 }
 
 /**
@@ -238,6 +282,7 @@ export function extractFilesFromClipboard(
  */
 export function createFileAttachments(
   files: Iterable<File> | ArrayLike<File> | null | undefined,
+  options: CreateFileAttachmentsOptions = {},
 ): FileAttachment[] {
   if (!files) return [];
   const list = Array.from(files as ArrayLike<File>).filter(
@@ -247,7 +292,11 @@ export function createFileAttachments(
     typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
 
   return list.map((file) => {
-    const type = file.type || "application/octet-stream";
+    const inferred =
+      !file.type && options.inferMimeType !== false
+        ? inferMimeTypeFromName(file.name)
+        : undefined;
+    const type = file.type || inferred || "application/octet-stream";
     return {
       id: createId("att"),
       kind: "file" as const,

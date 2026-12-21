@@ -47,6 +47,7 @@ export {
   classifyPasteKind,
   createFileAttachments,
   extractFilesFromClipboard,
+  inferMimeTypeFromName,
   isFileAttachment,
   isPasteAttachment,
   matchesAccept,
@@ -58,6 +59,7 @@ export {
   type AnalyzePasteOptions,
   type AnalyzePasteResult,
   type AttachmentValidationOptions,
+  type CreateFileAttachmentsOptions,
 } from "./core/paste.js";
 export {
   readAttachmentsAsDataUrls,
@@ -135,6 +137,7 @@ export type {
   PromptSubmitPayload,
   PromptToken,
   RejectedFile,
+  PasteFilesWithTextMode,
   SubmitMode,
   TextToken,
   TokenCursor,

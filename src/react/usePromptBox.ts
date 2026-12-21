@@ -11,6 +11,7 @@ import type {
   ClipboardEvent,
   CompositionEvent,
   DragEvent,
+  FocusEvent,
   HTMLAttributes,
   KeyboardEvent,
   MouseEvent,
@@ -48,6 +49,31 @@ import type {
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+/** Whether the element's window reports a coarse (touch) primary pointer. */
+function isCoarsePointer(el: Element): boolean {
+  const view = el.ownerDocument?.defaultView;
+  if (!view || typeof view.matchMedia !== "function") return false;
+  try {
+    return view.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
+}
+
+function hasClipboardType(data: DataTransfer | null | undefined, type: string): boolean {
+  if (!data) return false;
+  const types = data.types;
+  if (types) {
+    const list = typeof types.includes === "function" ? types : Array.from(types);
+    if (list.includes(type)) return true;
+  }
+  try {
+    return (data.getData(type) ?? "").length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export interface UsePromptBoxOptions extends PromptBoxOptions {
   /** Optional externally managed `PromptEngine` instance. */
   engine?: PromptEngine;
@@ -72,6 +98,12 @@ type InputRefProp =
 export interface UsePromptBoxReturn {
   engine: PromptEngine;
   state: PromptEngineState;
+  /**
+   * Options resolved for the current render (the props passed to `usePromptBox` /
+   * `<PromptBox>`, or `engine.getOptions()` for an external `engine`). Read this in
+   * custom controls instead of `engine.getOptions()`, which is synced after render.
+   */
+  options: Readonly<PromptBoxOptions>;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   listboxId: string;
   getOptionId: (index: number) => string;
@@ -151,6 +183,9 @@ export function usePromptBox(
     fallbackEngineRef.current = createPromptEngine(engineOptions);
   }
   const engine = externalEngine ?? ownedEngine ?? fallbackEngineRef.current!;
+  const resolvedOptions: Readonly<PromptBoxOptions> = externalEngine
+    ? externalEngine.getOptions()
+    : engineOptions;
 
   // Sync options before paint so a controlled `value` never lags a commit.
   // `updateOptions` is cheap and bails out when nothing relevant changed.
@@ -340,7 +375,9 @@ export function usePromptBox(
         onDrop: (e: DragEvent<HTMLDivElement>) => {
           setIsDragging(false);
           if (!state.disabled && !state.readOnly) {
-            const files = extractFilesFromClipboard(e.dataTransfer);
+            const files = extractFilesFromClipboard(e.dataTransfer, {
+              inferMimeType: engine.getOptions().inferMimeType !== false,
+            });
             if (files.length > 0) {
               e.preventDefault();
               engine.addAttachments(files);
@@ -415,6 +452,12 @@ export function usePromptBox(
           snapTextareaSelection(e.currentTarget);
           userProps?.onSelect?.(e);
         },
+        onBlur: (e: FocusEvent<HTMLTextAreaElement>) => {
+          // Some keyboard layouts (dead keys) and IMEs can drop `compositionend`
+          // on blur; never let a stale composing flag swallow later key presses.
+          isComposingRef.current = false;
+          userProps?.onBlur?.(e);
+        },
         onCompositionStart: (e: CompositionEvent<HTMLTextAreaElement>) => {
           isComposingRef.current = true;
           userProps?.onCompositionStart?.(e);
@@ -445,7 +488,11 @@ export function usePromptBox(
             e.key === "Enter" &&
             !e.shiftKey &&
             !e.altKey &&
-            (submitMode === "enter" || (submitMode === "mod-enter" && mod));
+            ((submitMode === "enter" &&
+              (mod ||
+                !engine.getOptions().newlineOnTouchEnter ||
+                !isCoarsePointer(el))) ||
+              (submitMode === "mod-enter" && mod));
 
           // Atomic horizontal cursor navigation across mention/command/paste chips
           if (!mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
@@ -610,12 +657,23 @@ export function usePromptBox(
             return;
           }
 
-          const files = extractFilesFromClipboard(e.clipboardData);
+          const currentOptions = engine.getOptions();
+          const plainText = e.clipboardData?.getData("text/plain") ?? "";
+          // Office apps / spreadsheets put a rendered image next to the copied
+          // text + HTML; `"prefer-text"` keeps only the text in that case.
+          const dropFilesForText =
+            currentOptions.pasteFilesWithText === "prefer-text" &&
+            plainText.trim().length > 0 &&
+            hasClipboardType(e.clipboardData, "text/html");
+          const files = dropFilesForText
+            ? []
+            : extractFilesFromClipboard(e.clipboardData, {
+                inferMimeType: currentOptions.inferMimeType !== false,
+              });
           if (files.length > 0) {
             engine.addAttachments(files);
           }
 
-          const plainText = e.clipboardData?.getData("text/plain") ?? "";
           if (plainText.length > 0) {
             if (shouldSkipSyntheticFilenamePaste(plainText, files)) {
               e.preventDefault();
@@ -775,6 +833,7 @@ export function usePromptBox(
   return {
     engine,
     state,
+    options: resolvedOptions,
     inputRef,
     listboxId,
     getOptionId,

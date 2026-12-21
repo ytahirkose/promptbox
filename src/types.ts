@@ -7,6 +7,9 @@ export type PasteKind = "JSON" | "Code" | "Log" | "Pasted text";
 /** How large collapsed pastes are stored and rendered (`"tray"` default or `"inline"`). */
 export type PasteMode = "tray" | "inline";
 
+/** Behaviour of pastes that carry both files and text (see `PromptBoxOptions.pasteFilesWithText`). */
+export type PasteFilesWithTextMode = "both" | "prefer-text";
+
 /** Keyboard submit behaviour (see `PromptBoxOptions.submitMode`). */
 export type SubmitMode = "enter" | "mod-enter" | "none";
 
@@ -284,6 +287,27 @@ export interface PromptBoxOptions {
    * Takes precedence over `submitOnEnter`. Default: `"enter"`, or `"none"` when `submitOnEnter` is `false`.
    */
   submitMode?: SubmitMode;
+  /**
+   * On touch / coarse-pointer devices (`matchMedia("(pointer: coarse)")`), make plain
+   * `Enter` insert a newline even when `submitMode` is `"enter"`; users send with
+   * `<PromptBox.SubmitButton>` (or `Cmd/Ctrl+Enter` on a hardware keyboard).
+   * Default: `false`.
+   */
+  newlineOnTouchEnter?: boolean;
+  /**
+   * What to do when a paste carries both files and text (default: `"both"`).
+   * Office apps and spreadsheets (Excel, Google Sheets, Word, Numbers) put the
+   * copied cells/paragraphs on the clipboard as `text/plain` + `text/html` **and**
+   * as a rendered image. `"prefer-text"` drops the files in that case (non-empty
+   * `text/plain` and a `text/html` flavour present) and inserts only the text.
+   */
+  pasteFilesWithText?: PasteFilesWithTextMode;
+  /**
+   * Infer a MIME type from the file extension when the browser reports an empty
+   * `File.type` (common for `.md`, `.csv`, `.json` on some platforms), so `accept`
+   * matching and `readAttachmentsAsDataUrls` treat them correctly (default: `true`).
+   */
+  inferMimeType?: boolean;
   /** Clear composer on submit (default: `true`, restoring on error/`false`; `"always"` skips rollback). */
   clearOnSubmit?: boolean | "always";
   /** Allow concurrent submissions while an async `onSubmit` promise is pending (default: `false`). */
@@ -328,7 +352,7 @@ export interface PromptBoxOptions {
   revokePreviewUrlsOnSubmit?: boolean;
   /** Callback fired when prompt text or tokens change. */
   onChange?: (text: string, tokens: PromptToken[]) => void;
-  /** Callback fired when accepted files are added via paste, drop, or `addAttachments`. */
+  /** Callback fired when accepted files are added via paste, drop, `addFiles` / `<PromptBox.AttachButton>`, or `addAttachments`. */
   onFilesAdded?: (attachments: FileAttachment[]) => void;
   /** Callback fired when one or more files fail `accept`, `maxFileSize`, or `maxFiles`. */
   onFileRejected?: (rejected: RejectedFile[]) => void;
@@ -345,9 +369,11 @@ export interface PromptEngineState {
   isSubmitting: boolean;
   isStreaming: boolean;
   /**
-   * Whether `submit()` would currently send: not disabled, not blocked by a pending
-   * submit or `isStreaming` (unless `allowConcurrentSubmit`), and non-empty text or
-   * attachments (unless `allowEmptySubmit`). Drives `<PromptBox.SubmitButton>`.
+   * Whether the UI may submit right now (drives `<PromptBox.SubmitButton>`): not
+   * `disabled` or `readOnly`, not blocked by a pending submit or `isStreaming`
+   * (unless `allowConcurrentSubmit`), and non-empty text or attachments (unless
+   * `allowEmptySubmit`). `readOnly` only blocks UI submission; a programmatic
+   * `engine.submit()` still sends in read-only mode.
    */
   canSubmit: boolean;
   /** `true` while `isStreaming` and an `onStop` handler is configured (`stop()` would act). */

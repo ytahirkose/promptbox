@@ -807,7 +807,9 @@ export class PromptEngine {
    */
   addFiles(files: Iterable<File> | ArrayLike<File> | null | undefined): void {
     if (this.options.disabled || this.options.readOnly) return;
-    const attachments = createFileAttachments(files);
+    const attachments = createFileAttachments(files, {
+      inferMimeType: this.options.inferMimeType !== false,
+    });
     if (attachments.length > 0) this.addAttachments(attachments);
   }
 
@@ -1418,7 +1420,8 @@ export class PromptEngine {
   }
 
   private computeCanSubmit(serializedText: string): boolean {
-    if (this.options.disabled) return false;
+    // `readOnly` blocks UI submission only; programmatic `submit()` still works.
+    if (this.options.disabled || this.options.readOnly) return false;
     if (
       (this.pendingSubmits > 0 || this.options.isStreaming) &&
       !this.options.allowConcurrentSubmit

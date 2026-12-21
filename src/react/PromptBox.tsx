@@ -132,6 +132,9 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       allowEmptySubmit,
       submitOnEnter,
       submitMode,
+      newlineOnTouchEnter,
+      pasteFilesWithText,
+      inferMimeType,
       clearOnSubmit,
       allowConcurrentSubmit,
       isStreaming,
@@ -170,6 +173,9 @@ const PromptBoxRoot = forwardRef<HTMLDivElement, PromptBoxProps>(
       allowEmptySubmit,
       submitOnEnter,
       submitMode,
+      newlineOnTouchEnter,
+      pasteFilesWithText,
+      inferMimeType,
       clearOnSubmit,
       allowConcurrentSubmit,
       isStreaming,
@@ -1552,6 +1558,11 @@ export interface PromptBoxSubmitButtonProps
    * button into a stop control (default: `true`), like ChatGPT/Claude send buttons.
    */
   stopWhenStreaming?: boolean;
+  /**
+   * Move focus back to the prompt `<textarea>` after a click submits or stops
+   * (default: `true`), so users can keep typing. Pass `false` to keep focus on the button.
+   */
+  refocusInput?: boolean;
   children?: ReactNode | ((props: PromptBoxSubmitButtonRenderProps) => ReactNode);
 }
 
@@ -1565,7 +1576,15 @@ export const PromptBoxSubmitButton = forwardRef<
   HTMLButtonElement,
   PromptBoxSubmitButtonProps
 >(function PromptBoxSubmitButton(
-  { stopWhenStreaming = true, disabled, onClick, children, "aria-label": ariaLabel, ...rest },
+  {
+    stopWhenStreaming = true,
+    refocusInput = true,
+    disabled,
+    onClick,
+    children,
+    "aria-label": ariaLabel,
+    ...rest
+  },
   ref,
 ) {
   const ctx = usePromptBoxContext();
@@ -1596,6 +1615,7 @@ export const PromptBoxSubmitButton = forwardRef<
         } else {
           ctx.submit();
         }
+        if (refocusInput) ctx.focus();
       }}
       {...rest}
     >
@@ -1622,7 +1642,7 @@ export interface PromptBoxAttachButtonProps
 /**
  * Button that opens the native file picker and adds the chosen files through
  * `addFiles()` (validated against `accept`, `maxFileSize`, `maxFiles`). Renders a
- * visually hidden `<input type="file">` next to the button.
+ * hidden (`display: none`) `<input type="file">` next to the button.
  */
 export const PromptBoxAttachButton = forwardRef<
   HTMLButtonElement,
@@ -1633,7 +1653,8 @@ export const PromptBoxAttachButton = forwardRef<
 ) {
   const ctx = usePromptBoxContext();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const options = ctx.engine.getOptions();
+  // Render-time options: `engine.getOptions()` is only synced after render.
+  const options = ctx.options;
   const optionAccept = Array.isArray(options.accept)
     ? options.accept.join(",")
     : options.accept;

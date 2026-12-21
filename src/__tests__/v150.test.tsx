@@ -135,7 +135,11 @@ describe("file attachments: createFileAttachments / addFiles (v1.5.0)", () => {
     const atts = createFileAttachments([png, txt]);
     expect(atts).toHaveLength(2);
     expect(atts[0]).toMatchObject({ kind: "file", name: "shot.png", type: "image/png", size: 3, file: png, previewUrl: "blob:preview-1" });
-    expect(atts[1]).toMatchObject({ name: "notes.txt", type: "application/octet-stream", previewUrl: undefined });
+    // v1.6.0: an empty File.type is inferred from the extension (opt out with inferMimeType: false).
+    expect(atts[1]).toMatchObject({ name: "notes.txt", type: "text/plain", previewUrl: undefined });
+    expect(createFileAttachments([txt], { inferMimeType: false })[0]).toMatchObject({
+      type: "application/octet-stream",
+    });
   });
 
   it("engine.addFiles validates against accept / maxFiles and reports rejections", () => {
