@@ -149,12 +149,25 @@ function dedupKey(...parts: Array<string | undefined>): string {
   return JSON.stringify(parts.map((p) => p ?? null));
 }
 
-/** Readable item id; a numeric suffix keeps ids unique when `idPart` maps two names to the same id. */
-function uniqueId(base: string, usedIds: Set<string>): string {
-  let id = base;
-  for (let n = 2; usedIds.has(id); n++) id = `${base}~${n}`;
-  usedIds.add(id);
-  return id;
+/**
+ * Readable item ids; a numeric suffix keeps ids unique when `idPart` maps two
+ * names to the same id. The next suffix is remembered per base, so many
+ * colliding names (untrusted server data) stay linear instead of O(n²).
+ */
+function createIdAllocator(): (base: string) => string {
+  const usedIds = new Set<string>();
+  const nextSuffix = new Map<string, number>();
+  return (base) => {
+    let n = nextSuffix.get(base) ?? 1;
+    let id = n === 1 ? base : `${base}~${n}`;
+    while (usedIds.has(id)) {
+      n++;
+      id = `${base}~${n}`;
+    }
+    nextSuffix.set(base, n + 1);
+    usedIds.add(id);
+    return id;
+  };
 }
 
 function idPart(value: string): string {
@@ -182,7 +195,7 @@ export function mcpPromptsToTriggerItems(
   const maxDesc = normalizeLimit(options.maxDescriptionLength, DEFAULT_MAX_DESCRIPTION, { min: 1 });
   const server = cleanText(options.server, 120);
   const seen = new Set<string>();
-  const usedIds = new Set<string>();
+  const uniqueId = createIdAllocator();
   const items: TriggerItem[] = [];
 
   for (const prompt of list) {
@@ -192,7 +205,7 @@ export function mcpPromptsToTriggerItems(
     const key = dedupKey(server, name);
     if (seen.has(key)) continue;
     seen.add(key);
-    const id = uniqueId(`mcp-prompt:${server ? `${idPart(server)}:` : ""}${idPart(name)}`, usedIds);
+    const id = uniqueId(`mcp-prompt:${server ? `${idPart(server)}:` : ""}${idPart(name)}`);
 
     const args: McpPromptArgumentLike[] = [];
     if (Array.isArray(prompt.arguments)) {
@@ -250,7 +263,7 @@ export function mcpResourcesToTriggerItems(
   const maxDesc = normalizeLimit(options.maxDescriptionLength, DEFAULT_MAX_DESCRIPTION, { min: 1 });
   const server = cleanText(options.server, 120);
   const seen = new Set<string>();
-  const usedIds = new Set<string>();
+  const uniqueId = createIdAllocator();
   const items: TriggerItem[] = [];
 
   for (const resource of list) {
@@ -269,7 +282,7 @@ export function mcpResourcesToTriggerItems(
     const key = dedupKey(server, uri);
     if (seen.has(key)) continue;
     seen.add(key);
-    const id = uniqueId(`mcp-resource:${server ? `${idPart(server)}:` : ""}${uri}`, usedIds);
+    const id = uniqueId(`mcp-resource:${server ? `${idPart(server)}:` : ""}${uri}`);
 
     const label =
       cleanText(resource.title, maxLabel) ??
