@@ -58,12 +58,21 @@ describe("M1: file content cannot close the <file> wrapper", () => {
 
 describe("M2: blob/http scheme checks only look at a URL prefix", () => {
   it("serializing a large data URL does not copy it for the blob: check", () => {
-    const big = `data:application/pdf;base64,${"A".repeat(8 * 1024 * 1024)}`;
-    const att: FileAttachment = { id: "p", kind: "file", name: "a.pdf", type: "application/pdf", size: 1, dataUrl: big };
-    const start = performance.now();
-    for (let i = 0; i < 3; i++) toOpenAIContentParts(payload([att]));
-    // Generous bound: the check is O(64) per call; the old full copy was ~400 ms per call at 8 MB.
-    expect(performance.now() - start).toBeLessThan(2000);
+    // The remaining work is linear and allocation-free (control-character scan and the
+    // data-URL regex): ~15 ms per call at 8 MB. Copying the string for scheme checks made it
+    // ~250 ms locally and ~680 ms on CI runners. Best of 5 keeps runner noise out.
+    const big: FileAttachment = {
+      id: "p", kind: "file", name: "a.pdf", type: "application/pdf", size: 1,
+      dataUrl: `data:application/pdf;base64,${"A".repeat(8 * 1024 * 1024)}`,
+    };
+    toOpenAIContentParts(payload([big])); // warm up
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      toOpenAIContentParts(payload([big]));
+      best = Math.min(best, performance.now() - start);
+    }
+    expect(best).toBeLessThan(100);
   });
 });
 

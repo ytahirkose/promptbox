@@ -764,7 +764,7 @@ export function toOpenAIContentParts(
           ...(options.imageDetail ? { detail: options.imageDetail } : {}),
         },
       });
-    } else if (resolved.url.toLowerCase().startsWith("data:")) {
+    } else if (resolved.url.slice(0, 5).toLowerCase() === "data:") {
       parts.push({
         type: "file",
         file: {
@@ -845,7 +845,7 @@ export function toOpenAIResponsesContent(
         image_url: resolved.url,
         detail: options.imageDetail ?? "auto",
       });
-    } else if (resolved.url.toLowerCase().startsWith("data:")) {
+    } else if (resolved.url.slice(0, 5).toLowerCase() === "data:") {
       parts.push({
         type: "input_file",
         filename: cleanLabel(att.name) || "attachment",
@@ -921,7 +921,7 @@ export function toAnthropicContentBlocks(
     }
 
     const mime = getFileMimeType(att);
-    const lowerUrl = resolved.url.toLowerCase();
+    const lowerUrl = resolved.url.slice(0, 16).toLowerCase(); // scheme prefix only: never copy a large data URL
 
     if (resolved.isImage) {
       if (lowerUrl.startsWith("https://") || lowerUrl.startsWith("http://")) {

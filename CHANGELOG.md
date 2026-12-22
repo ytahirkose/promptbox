@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-22
+
+### Fixed
+- Serializing a large `data:` URL no longer copies the whole string for scheme checks. `sanitizeUrl` inspects only a 256-character prefix for the scheme (blob URLs are still checked in full), and the OpenAI/Anthropic serializers lowercase only the scheme prefix. An 8 MB PDF data URL went from ~300 ms to ~15 ms per serializer call.
+- The regression test for this measures the best of 5 calls against a 100 ms bound instead of a 3-call wall-clock total, which was flaky on CI runners.
+
 ## [1.6.0] - 2026-12-22
 
 ### Fixed

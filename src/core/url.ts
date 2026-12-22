@@ -52,8 +52,10 @@ export function sanitizeUrl(
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) return null;
 
-  const compact = stripSchemeObfuscation(trimmed);
-  const lower = compact.toLowerCase();
+  // Scheme inspection only needs a short prefix. Scanning the whole string would copy a
+  // multi-megabyte data URL character by character. A truncated prefix can only make fewer
+  // branches match, and an unmatched URL is rejected below.
+  const lower = stripSchemeObfuscation(trimmed.slice(0, 256)).toLowerCase();
   const hasControl = hasAsciiControlChars(trimmed);
 
   if (lower.startsWith("https://") || lower.startsWith("http://")) {
@@ -72,7 +74,7 @@ export function sanitizeUrl(
 
   if (lower.startsWith("blob:")) {
     if (!options.allowBlob || hasControl) return null;
-    const inner = compact.slice(5).toLowerCase();
+    const inner = stripSchemeObfuscation(trimmed).slice(5).toLowerCase();
     if (inner.length === 0) return null;
     if (/^(?:https?:\/\/|null\/)/.test(inner)) {
       try {

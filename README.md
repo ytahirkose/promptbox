@@ -22,7 +22,7 @@ AI coding agents: [`llms.txt`](https://ytahirkose.github.io/promptbox/llms.txt) 
 
 ---
 
-## Quick Start (v1.6.0) — with Vercel AI SDK `useChat`
+## Quick Start (v1.6.1) — with Vercel AI SDK `useChat`
 
 ```tsx
 "use client";
