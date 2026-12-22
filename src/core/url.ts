@@ -73,8 +73,10 @@ export function sanitizeUrl(
   }
 
   if (lower.startsWith("blob:")) {
-    if (!options.allowBlob || hasControl) return null;
-    const inner = stripSchemeObfuscation(trimmed).slice(5).toLowerCase();
+    // The scheme must be literal: `b lob:x` is not a blob URL (browsers parse it as a
+    // relative path), and the decision must not depend on how much padding precedes it.
+    if (!options.allowBlob || hasControl || trimmed.slice(0, 5).toLowerCase() !== "blob:") return null;
+    const inner = stripSchemeObfuscation(trimmed.slice(5)).toLowerCase();
     if (inner.length === 0) return null;
     if (/^(?:https?:\/\/|null\/)/.test(inner)) {
       try {
