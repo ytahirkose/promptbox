@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>promptbox v1.6.1 — Live React 19 AI Prompt Playground</title>
+    <title>promptbox v1.6.2 — Live React 19 AI Prompt Playground</title>
     <link rel="alternate" type="text/plain" title="llms.txt" href="./llms.txt" />
     <script type="importmap">
       {
@@ -469,7 +469,7 @@
         <div>
           <div class="brand">
             <h1>promptbox Playground</h1>
-            <span class="badge">v1.6.1 · Zero-Dep</span>
+            <span class="badge">v1.6.2 · Zero-Dep</span>
             <span class="status-badge" data-mode="fallback">Pure Engine Fallback</span>
           </div>
           <p class="subtitle">
@@ -648,12 +648,12 @@
           importFirst([
             "./dist/index.js",
             "../dist/index.js",
-            "https://esm.sh/promptbox@1.6.1",
+            "https://esm.sh/promptbox@1.6.2",
           ]),
           importFirst([
             "./dist/react.js",
             "../dist/react.js",
-            "https://esm.sh/promptbox@1.6.1/react?external=react,react-dom",
+            "https://esm.sh/promptbox@1.6.2/react?external=react,react-dom",
           ]),
         ]);
 
@@ -794,7 +794,7 @@
             const sample = JSON.stringify(
               {
                 service: "promptbox-api",
-                version: "1.6.1",
+                version: "1.6.2",
                 records: Array.from({ length: 18 }, (_, i) => ({
                   id: i + 1,
                   token: `@file_${i}.ts`,
@@ -884,7 +884,7 @@
                       "div",
                       { className: "brand" },
                       h("h1", null, "promptbox Playground"),
-                      h("span", { className: "badge" }, "v1.6.1 · Zero-Dep"),
+                      h("span", { className: "badge" }, "v1.6.2 · Zero-Dep"),
                       h(
                         "span",
                         { className: "status-badge", "data-mode": "react" },

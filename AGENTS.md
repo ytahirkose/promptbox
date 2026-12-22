@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.6.1`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.6.2`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
@@ -46,7 +46,8 @@ npm run size        # raw + gzip bytes for dist/index.js and dist/react.js
 
 Invariants:
 - Zero runtime dependencies (`dependencies` stays empty; `ai` / `@ai-sdk/react` are type-test devDependencies and must never be imported from `src/`).
-- `engines.node >=18`: Node 18 is covered by the dist smoke job, Node 20/22/24 by the full suite.
+- `engines.node >=18`: Node 18 is covered by the dist smoke job, Node 20/22/24/26 by the full suite (Node 18 and 20 are end-of-life upstream but stay in the declared range until a major release).
+- Releases: push a `vX.Y.Z` tag matching `package.json`; `.github/workflows/release.yml` publishes with npm trusted publishing (OIDC, provenance, no `NPM_TOKEN`). See `RELEASING.md`.
 - Public `.d.ts` / `.d.cts` MUST stay free of Node-only types (`Buffer`, `BufferEncoding`, `NodeJS.Timeout`).
 - `"use client";` MUST be at byte 0 of `dist/react.js` and `dist/react.cjs`.
 

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-22
+
+### Security
+- **Pasting whitespace-heavy text could freeze the page.** Two paste-classification patterns (`^\s+at …` and `^\s*<tag`) were quadratic under the `m` flag: classifying 80 000 characters of blank lines took ~17 s on the main thread. A page can put such text on the clipboard. They now match line-start indentation with `[ \t]` and run in linear time; classification results are unchanged for real stack traces and markup.
+- **MCP lists with many colliding names were quadratic.** `mcpPromptsToTriggerItems` restarted its `~n` id suffix search for every collision: 20 000 server-provided names that map to the same id took ~27 s. The next suffix is now remembered per id (same ids as before).
+- The `</file` neutralisation in inlined text attachments also covers closing tags padded with invisible format characters (soft hyphen, zero-width characters, LRM/RLM, word joiner, BOM), e.g. `<\u200B/file>`. **Output change** only for content containing such sequences.
+
+### Fixed
+- Trigger detection was still quadratic for multi-character triggers with overlapping occurrences (for example `::` on a long run of `:`: ~0.5 s per keystroke at 100 000 characters). Results are unchanged.
+- `sanitizeUrl({ allowBlob: true })` now requires a literal `blob:` scheme. `b lob:x` was accepted (and returned verbatim, which browsers treat as a relative path), and since 1.6.1 the result depended on how much padding preceded the scheme. The 1.6.1 prefix-based scheme check was reviewed with a differential fuzz against 1.6.0 (control/whitespace/Unicode padding beyond 256 characters, mixed case, `blob:`/`data:`/`javascript:`): no unsafe URL is accepted.
+- The React bundle sourcemaps (`dist/react.{js,cjs}.map`) were one line off because `"use client";` was prepended after the map was written.
+
+### Changed
+- CI: actions pinned by commit SHA and moved to their Node 24 runtime majors, `persist-credentials: false`, job-level Pages permissions, concurrency and timeouts, `npm audit signatures`, and Node 26 in the test matrix (Node 18 dist smoke kept).
+- New `release.yml`: tag-triggered publish with npm trusted publishing (OIDC, provenance, no `NPM_TOKEN`). See `RELEASING.md`.
+- Dependabot for npm and GitHub Actions (grouped, 7-day cooldown).
+- `SECURITY.md`: GitHub private vulnerability reporting, DoS and supply-chain notes.
+- Dev: `@types/node` 22.20.8, `@types/react` 19.3.4.
+
 ## [1.6.1] - 2026-12-22
 
 ### Fixed
