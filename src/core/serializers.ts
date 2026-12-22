@@ -541,14 +541,17 @@ function resolveInlineText(
   };
 }
 
+// Whitespace plus invisible format characters (soft hyphen, zero-width, LRM/RLM, word joiner, BOM).
+const CLOSING_FILE_TAG_RE = /<([\s\u00ad\u200b-\u200f\u2060\ufeff]*)\/([\s\u00ad\u200b-\u200f\u2060\ufeff]*)(file)/gi;
+
 /**
  * Neutralise closing `</file` tags (any case, with optional whitespace such as
- * `</ file`) inside an inlined body, so file content cannot close the wrapper
- * and fake another attachment. They are rewritten to the visibly escaped `<\/file`.
+ * `</ file`, or invisible format characters such as `<\u200B/file`) inside an
+ * inlined body, so file content cannot close the wrapper and fake another attachment. They are rewritten to the visibly escaped `<\/file`.
  * The wrapper is framing for the model, not a security boundary.
  */
 function neutralizeFileTags(body: string): string {
-  return body.replace(/<(\s*)\/(\s*)(file)/gi, "<$1\\/$2$3");
+  return body.replace(CLOSING_FILE_TAG_RE, "<$1\\/$2$3");
 }
 
 function wrapInlineText(inline: { body: string; name: string; mime: string }): string {
