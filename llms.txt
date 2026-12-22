@@ -1,6 +1,6 @@
 # promptbox (v1.6.0)
 
-> Zero-dependency headless AI prompt composer (~19.5 KB min+gzip core / ~24.7 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
+> Zero-dependency headless AI prompt composer (~20.2 KB min+gzip core / ~24.7 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -92,7 +92,8 @@ const modelMsg = toVercelAIMessage(ready, { includeContext: true }); // server: 
 const chatParts = toOpenAIContentParts(ready, { imageDetail: "high" }); // OpenAI Chat Completions
 const responsesParts = toOpenAIResponsesContent(ready); // OpenAI Responses API
 const anthropicBlocks = toAnthropicContentBlocks(ready);
-// Text files (txt/md/csv/json) become text parts (<file name="…">…</file>, capped at maxInlineTextChars = 100000).
+// Text files (txt/md/csv/tsv/json) become text parts (<file name="…">…</file>, capped at maxInlineTextChars = 100000;
+// the wrapper is framing, not a security boundary: treat file content as untrusted).
 // AI SDK 7: toVercelAIMessage(ready, { imagePart: "file" }) avoids the deprecated image part.
 // Unsafe URLs (javascript:, vbscript:, data:text/html, data:image/svg+xml) are rejected;
 // blob: URLs are omitted unless allowBlobUrls: true.

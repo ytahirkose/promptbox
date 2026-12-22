@@ -12,14 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Text attachments broke OpenAI requests and were dropped by Anthropic.** The documented flow `readAttachmentsAsDataUrls()` → serializer turned `.txt` / `.md` / `.csv` / `.json` files into `text/plain` (etc.) file parts. The OpenAI APIs and the AI SDK OpenAI provider reject those (`UnsupportedFunctionalityError: 'file part media type text/plain'`), and `toAnthropicContentBlocks` replaced them with a placeholder. The new `textAttachments` option defaults to `"inline"`, so every serializer now sends text attachments as text: `<file name="…" type="…">…</file>`, or a plain-text `document` block for Anthropic.
   - Decoding is charset-aware and bounded by `maxInlineTextChars` (default `100_000`, visible `[… truncated after N characters]` marker; only the needed prefix of a base64 payload is decoded).
-  - Invalid or binary bytes mislabeled as text fall back to the `[Attached file: …]` placeholder.
+  - Decoding honours the data URL `charset` (base64 and percent-encoded), strips a BOM and ANSI colour codes, tolerates a few stray control characters and never splits a surrogate pair when truncating. NUL bytes or mostly-binary data mislabeled as text fall back to the `[Attached file: …]` placeholder. `.tsv` (`text/tab-separated-values`) is inlined too.
+  - The wrapper is framing, not a security boundary: attribute values are escaped and any `</file` in the content is rewritten to `<\/file`, so a file cannot close the wrapper and pose as another attachment.
   - `textAttachments: "file"` restores the previous output.
   - **Output change:** this affects only attachments that carry a text `data:` URL.
 - **`toVercelAIMessage()` did not type-check as an AI SDK `ModelMessage`.** Calls without a role (or with `role: "user"`) now return `VercelAIUserMessage` (`role: "user"`), so `streamText({ messages: [toVercelAIMessage(ready)] })` compiles without a cast. Existing `VercelAIMessage` annotations still compile.
 - **`state.canSubmit` went stale when `allowEmptySubmit` or `allowConcurrentSubmit` was unset.** Removing either prop (the value becomes `undefined`) left `<PromptBox.SubmitButton />` enabled while `submit()` did nothing.
 - **`<PromptBox.AttachButton />` ignored `accept` / `maxFiles` prop changes** until the next unrelated state change. It now reads the new render-time `options` returned by `usePromptBox`.
 - **Trigger detection was O(n²)** on long text containing many non-boundary trigger characters (about 190 ms per keystroke at 100k characters). It now stops after the first rejected non-overlapping occurrence, giving identical results in linear time.
-- **A browser-local `blob:` preview hid an attachment's `meta.url`** in the serializers, so hosted image URLs became placeholders. Disallowed `blob:` URLs are now skipped in favour of the next candidate.
+- **A browser-local `blob:` preview hid an attachment's `meta.url`** in the serializers, so hosted image URLs became placeholders. Disallowed `blob:` URLs are now skipped in favour of the next candidate, and a `meta.url` wins over a `blob:` preview even with `allowBlobUrls: true`. URL scheme checks only inspect a short prefix, so multi-megabyte data URLs are not copied for them.
 - **A stuck IME composing flag** (a layout or IME that never fires `compositionend`) is now cleared on blur, so `Enter` keeps working.
 - Dev only: `parse5` is overridden to `^8.1.1` (GHSA-wp8c-jm64-5g84, via `jsdom`). `npm audit` reports 0 vulnerabilities.
 
@@ -27,11 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `toOpenAIResponsesContent(payload, options)`: OpenAI **Responses API** content (`input_text`, `input_image`, `input_file` with `file_data` or `file_url`). `toOpenAIContentParts` remains the Chat Completions serializer.
 - `imagePart: "file"` for `toVercelAIMessage`. AI SDK 7 deprecated the `image` content part, so this emits `{ type: "file", data, mediaType: "image/…" }` instead. Opt-in; the default is unchanged.
 - `toVercelAIUIMessage(payload, { id, metadata })`. Server-side `validateUIMessages` requires an id.
-- `readAttachmentsAsDataUrls` options `maxTotalBytes` (a total budget, applied in attachment order) and `concurrency` (default `4`).
-- `uploadAttachments(payload, upload, { concurrency, filter, onError })`: uploads files with your own function and stores safe `http(s)` URLs in `meta.url`, for hosted-URL flows instead of base64.
+- `readAttachmentsAsDataUrls` options `maxTotalBytes` (a total budget, applied in attachment order) and `concurrency` (default `4`, `Infinity` = unbounded). Every numeric option (`maxBytes`, `maxTotalBytes`, `concurrency`, `maxInlineTextChars`, MCP `maxLabelLength`/`maxDescriptionLength`) falls back to its default for `NaN` or negative values, and for `Infinity` where unbounded makes no sense.
+- `uploadAttachments(payload, upload, { concurrency, filter, onError })`: uploads files with your own function and stores safe `http(s)` URLs in `meta.url`, for hosted-URL flows instead of base64. Return `null`/`undefined` to skip a file without an error.
 - **MCP:** `mcpPromptsToTriggerItems()` maps MCP prompts to `/commands`, `mcpResourcesToTriggerItems()` maps resources to `@mentions`, and `getMcpReferences(payload)` collects the picked prompts and resources on the server.
   - Structural types only (no MCP SDK dependency).
-  - Server-provided text is sanitised (control and bidi characters stripped, lengths capped), and resource URIs are never fetched.
+  - Server-provided text is sanitised (control, bidi and zero-width characters stripped, lengths capped). Names and URIs containing such characters, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. Resource URIs are never fetched. Deduplication uses collision-free keys.
+  - `getMcpReferences()` returns client-submitted data: re-validate it against your own MCP lists on the server.
 - `pasteFilesWithText?: "both" | "prefer-text"` (default `"both"`). `"prefer-text"` drops the rendered image that Excel, Google Sheets, Word and Numbers put on the clipboard next to copied text and HTML.
 - `newlineOnTouchEnter?: boolean` (default `false`): on coarse-pointer (touch) devices, `Enter` inserts a newline and `<PromptBox.SubmitButton />` sends.
 - `inferMimeTypeFromName(name)`, `CreateFileAttachmentsOptions`, and the `inferMimeType` option (see Changed).
@@ -51,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Runs `typecheck:types`, the dist smoke test, publint and attw (node16 profile) on Node 20, 22 and 24.
   - A new job runs the dist smoke test on Node 18, so `engines.node >=18` is now tested.
 - The shadcn registry block now depends on `promptbox@^1.6.0`. The demo shows MCP items, the Responses serializer and `pasteFilesWithText`, and pins `esm.sh/promptbox@1.6.0`.
-- Measured bundle size (min+gzip): ~19.5 KB core (was 16.8 KB) and ~24.7 KB React (was 24.2 KB). The package is tree-shakeable: an app using `PromptBox`, `toVercelAIUIMessage` and `readAttachmentsAsDataUrls` bundles ~27.3 KB (was 25.6 KB).
+- Measured bundle size (min+gzip): ~20.2 KB core (was 16.8 KB) and ~24.7 KB React (was 24.2 KB). The package is tree-shakeable: an app using `PromptBox`, `toVercelAIUIMessage` and `readAttachmentsAsDataUrls` bundles ~27.7 KB (was 25.6 KB).
 - The README comparison now includes `prompt-area`, the closest zero-dependency alternative.
 
 ## [1.5.0] - 2026-12-21

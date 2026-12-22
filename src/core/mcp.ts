@@ -1,4 +1,5 @@
 import type { PromptSubmitPayload, PromptToken, TriggerItem } from "../types.js";
+import { normalizeLimit } from "./limits.js";
 
 /**
  * Structural shape of an MCP prompt (`prompts/list` result item). No dependency on
@@ -60,6 +61,34 @@ export interface McpReferences {
 
 const MAX_NAME_LENGTH = 512;
 const MAX_URI_LENGTH = 4096;
+const DEFAULT_MAX_LABEL = 80;
+const DEFAULT_MAX_DESCRIPTION = 200;
+
+/** Bidi controls (LRM/RLM/ALM, embeddings/overrides, isolates). */
+function isBidiControl(code: number): boolean {
+  return (
+    code === 0x061c ||
+    code === 0x200e ||
+    code === 0x200f ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+/** Zero-width characters that can hide text (ZWSP, ZWNJ, ZWJ, WJ, BOM). */
+function isZeroWidth(code: number): boolean {
+  return (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff;
+}
+
+/** C0/DEL/C1 controls. */
+function isControlCode(code: number): boolean {
+  return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+}
+
+/** Schemes that are never valid MCP resource identifiers and are dangerous as links. */
+const UNSAFE_URI_SCHEME_RE = /^(?:javascript|vbscript|data):/i;
+/** RFC 3986 scheme prefix (`file:`, `https:`, `postgres:`, custom server schemes, …). */
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
  * Normalise untrusted server-provided text for display: strips control and
@@ -74,14 +103,9 @@ function cleanText(value: unknown, max: number): string | undefined {
   const input = value.length > max * 4 + 16 ? value.slice(0, max * 4 + 16) : value;
   for (const ch of input) {
     const code = ch.codePointAt(0)!;
-    const isControl =
-      code <= 0x1f ||
-      (code >= 0x7f && code <= 0x9f) ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069) ||
-      code === 0x200e ||
-      code === 0x200f;
-    if (isControl || /\s/.test(ch)) {
+    // Zero-width characters are removed outright (they are invisible).
+    if (isZeroWidth(code)) continue;
+    if (isControlCode(code) || isBidiControl(code) || /\s/.test(ch)) {
       if (!prevSpace && out.length > 0) {
         out += " ";
         prevSpace = true;
@@ -111,12 +135,26 @@ function lastUriSegment(uri: string): string {
   return segments[segments.length - 1] ?? uri;
 }
 
-function hasControlChars(value: string): boolean {
+/** True when an identifier contains C0/C1 controls, bidi controls or zero-width characters. */
+function hasUnsafeChars(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (isControlCode(code) || isBidiControl(code) || isZeroWidth(code)) return true;
   }
   return false;
+}
+
+/** Collision-free dedup key (names, servers and URIs may contain `:`). */
+function dedupKey(...parts: Array<string | undefined>): string {
+  return JSON.stringify(parts.map((p) => p ?? null));
+}
+
+/** Readable item id; a numeric suffix keeps ids unique when `idPart` maps two names to the same id. */
+function uniqueId(base: string, usedIds: Set<string>): string {
+  let id = base;
+  for (let n = 2; usedIds.has(id); n++) id = `${base}~${n}`;
+  usedIds.add(id);
+  return id;
 }
 
 function idPart(value: string): string {
@@ -140,19 +178,21 @@ export function mcpPromptsToTriggerItems(
   options: McpTriggerItemOptions = {},
 ): TriggerItem[] {
   const list = unwrapList<McpPromptLike>(prompts, "prompts");
-  const maxLabel = options.maxLabelLength ?? 80;
-  const maxDesc = options.maxDescriptionLength ?? 200;
+  const maxLabel = normalizeLimit(options.maxLabelLength, DEFAULT_MAX_LABEL, { min: 1 });
+  const maxDesc = normalizeLimit(options.maxDescriptionLength, DEFAULT_MAX_DESCRIPTION, { min: 1 });
   const server = cleanText(options.server, 120);
   const seen = new Set<string>();
+  const usedIds = new Set<string>();
   const items: TriggerItem[] = [];
 
   for (const prompt of list) {
     if (!prompt || typeof prompt !== "object") continue;
     const name = typeof prompt.name === "string" ? prompt.name.trim() : "";
-    if (!name || name.length > MAX_NAME_LENGTH || /\s/.test(name) || hasControlChars(name)) continue;
-    const id = `mcp-prompt:${server ? `${idPart(server)}:` : ""}${idPart(name)}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
+    if (!name || name.length > MAX_NAME_LENGTH || /\s/.test(name) || hasUnsafeChars(name)) continue;
+    const key = dedupKey(server, name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const id = uniqueId(`mcp-prompt:${server ? `${idPart(server)}:` : ""}${idPart(name)}`, usedIds);
 
     const args: McpPromptArgumentLike[] = [];
     if (Array.isArray(prompt.arguments)) {
@@ -195,25 +235,41 @@ export function mcpPromptsToTriggerItems(
  * `resources` array) to `@mention` trigger items. The mention value is the resource
  * URI (it is never fetched); `data.mcp` keeps `{ type: "resource", uri, mimeType, server }`
  * so the server can call `resources/read`. Text is treated as untrusted.
+ *
+ * URIs must have a scheme and must not contain whitespace, control, bidi or
+ * zero-width characters; `javascript:`, `vbscript:` and `data:` URIs are
+ * skipped. The URI is an opaque identifier for display and lookup: do not render
+ * it as a link without `sanitizeUrl`.
  */
 export function mcpResourcesToTriggerItems(
   resources: readonly McpResourceLike[] | { resources?: readonly McpResourceLike[] } | null | undefined,
   options: McpTriggerItemOptions = {},
 ): TriggerItem[] {
   const list = unwrapList<McpResourceLike>(resources, "resources");
-  const maxLabel = options.maxLabelLength ?? 80;
-  const maxDesc = options.maxDescriptionLength ?? 200;
+  const maxLabel = normalizeLimit(options.maxLabelLength, DEFAULT_MAX_LABEL, { min: 1 });
+  const maxDesc = normalizeLimit(options.maxDescriptionLength, DEFAULT_MAX_DESCRIPTION, { min: 1 });
   const server = cleanText(options.server, 120);
   const seen = new Set<string>();
+  const usedIds = new Set<string>();
   const items: TriggerItem[] = [];
 
   for (const resource of list) {
     if (!resource || typeof resource !== "object") continue;
     const uri = typeof resource.uri === "string" ? resource.uri.trim() : "";
-    if (!uri || uri.length > MAX_URI_LENGTH || /\s/.test(uri) || hasControlChars(uri)) continue;
-    const id = `mcp-resource:${server ? `${idPart(server)}:` : ""}${uri}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
+    if (
+      !uri ||
+      uri.length > MAX_URI_LENGTH ||
+      /\s/.test(uri) ||
+      hasUnsafeChars(uri) ||
+      !URI_SCHEME_RE.test(uri) ||
+      UNSAFE_URI_SCHEME_RE.test(uri)
+    ) {
+      continue;
+    }
+    const key = dedupKey(server, uri);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const id = uniqueId(`mcp-resource:${server ? `${idPart(server)}:` : ""}${uri}`, usedIds);
 
     const label =
       cleanText(resource.title, maxLabel) ??
@@ -273,6 +329,11 @@ function readMcpData(token: PromptToken): McpTokenReference | null {
  * Collect the MCP prompts (`/commands`) and resources (`@mentions`) referenced in
  * a submitted prompt (deduplicated, in order), e.g. to call `prompts/get` /
  * `resources/read` on the server before running the model.
+ *
+ * The references come from client-submitted tokens: they are not sanitised or
+ * bounded here. On the server, re-validate `server`, `name`/`uri` and arguments
+ * against your own `listPrompts()` / `listResources()` results before calling
+ * the MCP server.
  */
 export function getMcpReferences(
   prompt: Pick<PromptSubmitPayload, "tokens"> | { tokens?: readonly PromptToken[] },
@@ -283,9 +344,7 @@ export function getMcpReferences(
     const ref = readMcpData(token);
     if (!ref) continue;
     const key =
-      ref.type === "prompt"
-        ? `p:${ref.server ?? ""}:${ref.name}`
-        : `r:${ref.server ?? ""}:${ref.uri}`;
+      ref.type === "prompt" ? dedupKey("p", ref.server, ref.name) : dedupKey("r", ref.server, ref.uri);
     if (seen.has(key)) continue;
     seen.add(key);
     if (ref.type === "prompt") result.prompts.push(ref);

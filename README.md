@@ -1,6 +1,6 @@
 # promptbox
 
-Zero-dependency headless AI prompt composer (~19.5 KB core / ~24.7 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
+Zero-dependency headless AI prompt composer (~20.2 KB core / ~24.7 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
@@ -88,7 +88,7 @@ const anthropicBlocks = toAnthropicContentBlocks(ready); // text files -> plain-
 // Rejects javascript:, vbscript:, data:text/html, data:image/svg+xml & never mutates payload
 ```
 
-- Text attachments (`.txt`, `.md`, `.csv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default, because OpenAI rejects `text/plain` file parts. Content is capped at `maxInlineTextChars` (100 000) with a visible truncation marker; `textAttachments: "file"` restores file parts.
+- Text attachments (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default, because OpenAI rejects `text/plain` file parts. Content is capped at `maxInlineTextChars` (100 000) with a visible truncation marker; `textAttachments: "file"` restores file parts. The wrapper is framing, not a security boundary: `</file` inside a file is shown as `<\/file`, and file content stays untrusted input.
 - AI SDK 7 deprecated the `image` content part: pass `imagePart: "file"` to `toVercelAIMessage` to emit `{ type: "file", mediaType: "image/png" }` instead.
 - Prefer hosted URLs over base64? `await uploadAttachments(payload, (att) => uploadToYourStorage(att.file))` stores the returned `https:` URL in `meta.url`, which every serializer sends.
 
@@ -105,7 +105,7 @@ const triggers = [
 const { prompts, resources } = getMcpReferences(payload); // -> prompts/get, resources/read
 ```
 
-Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control/bidi characters are stripped and lengths capped.
+Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control, bidi and zero-width characters are stripped and lengths capped; names/URIs containing them, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
 
 ---
 
@@ -114,7 +114,7 @@ Structural types only (no MCP SDK dependency). Names and descriptions from MCP s
 | Capability | `promptbox` v1.6 | `assistant-ui` | Vercel AI Elements | `prompt-area` | TipTap / Lexical |
 | --- | --- | --- | --- | --- | --- |
 | Runtime dependencies | **0** | Multiple | Radix / shadcn / UI deps | 0 | Heavy editor tree |
-| Bundle size (min+gzip) | **~19.5 KB core / ~24.7 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
+| Bundle size (min+gzip) | **~20.2 KB core / ~24.7 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
 | Framework-agnostic engine | **Yes (`promptbox`)** | React-centric | React / Next.js | React | Partially headless |
 | Inline `@mentions` / `/commands` | **Yes (boundary-safe linear tokens)** | Via extensions/adapters | DIY (open PR) | Yes (rich-text chips) | Plugin setup |
 | Smart Paste-Collapse (`tray` & `inline`) | **Built-in (`JSON`/`Code`/`Log`)** | No | No (open PR) | — | Custom plugin |

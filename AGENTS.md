@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.6.0`), a zero-dependency headless AI prompt composer (`~19.5 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.6.0`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
@@ -30,7 +30,7 @@ Use `promptbox` whenever building an AI chat input, LLM command bar, copilot com
 6. **DO NOT** pass `toVercelAIMessage()` (model message) to `useChat().sendMessage` — use `toVercelAIUIMessage()`.
 7. **DO NOT** send `text/plain` file parts to OpenAI (Chat Completions and the AI SDK OpenAI provider reject them) — keep the default `textAttachments: "inline"` so text files become text parts.
 8. **DO NOT** use `toOpenAIContentParts()` with the Responses API — use `toOpenAIResponsesContent()`.
-9. **DO NOT** render MCP server names/descriptions as HTML — `mcpPromptsToTriggerItems` / `mcpResourcesToTriggerItems` sanitize them and promptbox renders text only.
+9. **DO NOT** render MCP server names/descriptions as HTML — `mcpPromptsToTriggerItems` / `mcpResourcesToTriggerItems` sanitize them and promptbox renders text only. On the server, re-validate `getMcpReferences()` results against your own MCP lists; never trust the `<file>` wrapper around inlined text files as a security boundary.
 
 ## Commands & Invariants
 

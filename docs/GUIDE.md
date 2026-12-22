@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.6.0** — zero-dependency headless AI prompt composer (`~19.5 KB` min+gzip core / `~24.7 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Complete guide for **`promptbox` v1.6.0** — zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core / `~24.7 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.6.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~19.5 KB core / ~24.7 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~20.2 KB core / ~24.7 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -332,8 +332,8 @@ export function Composer() {
 ```
 
 - On the server use `convertToModelMessages(messages)` as usual (async since AI SDK 6). If you build model messages yourself, `toVercelAIMessage(ready)` returns a `{ role: "user" }` message that type-checks as an AI SDK `ModelMessage` (`streamText({ messages: [msg] })`, no cast). Image parts default to `{ type: "image", image, mediaType }` (legacy `mimeType` kept for AI SDK 4); AI SDK 7 deprecated that part, so pass `imagePart: "file"` to emit `{ type: "file", data, mediaType: "image/png" }`.
-- **Text attachments** (`text/plain`, `text/markdown`, `text/csv`, `application/json`) are decoded and sent as a text part `<file name="notes.txt" type="text/plain">…</file>` (`textAttachments: "inline"`, the default). The OpenAI APIs and the AI SDK OpenAI provider reject `text/plain` file parts, so this works with every provider. Inlined text is capped by `maxInlineTextChars` (default `100_000`) with a visible `[… truncated after N characters]` marker; invalid or binary bytes mislabeled as text fall back to the `[Attached file: …]` placeholder. `textAttachments: "file"` restores file parts. File contents are user input: treat them as untrusted on the server (prompt injection).
-- `readAttachmentsAsDataUrls(payload, { maxBytes, maxTotalBytes, concurrency, filter })`: `maxTotalBytes` caps the total inlined bytes (files that do not fit stay placeholders); `concurrency` (default `4`) bounds parallel reads.
+- **Text attachments** (`text/plain`, `text/markdown`, `text/csv`, `text/tab-separated-values`, `application/json`) are decoded and sent as a text part `<file name="notes.txt" type="text/plain">…</file>` (`textAttachments: "inline"`, the default). The OpenAI APIs and the AI SDK OpenAI provider reject `text/plain` file parts, so this works with every provider. Inlined text is capped by `maxInlineTextChars` (default `100_000`) with a visible `[… truncated after N characters]` marker; decoding honours the data URL `charset` (base64 and percent-encoded), strips a BOM and ANSI colour codes, never splits a surrogate pair, and tolerates a few stray control characters; NUL bytes or mostly-binary data fall back to the `[Attached file: …]` placeholder. `textAttachments: "file"` restores file parts. File contents are user input: treat them as untrusted on the server (prompt injection). The `<file>` wrapper is framing for the model, not a security boundary; a `</file` inside the content is rewritten to `<\/file` so a file cannot close the wrapper and fake another attachment.
+- `readAttachmentsAsDataUrls(payload, { maxBytes, maxTotalBytes, concurrency, filter })`: `maxTotalBytes` caps the total inlined bytes (files that do not fit stay placeholders); `concurrency` (default `4`; `Infinity` = all at once) bounds parallel reads. Numeric options fall back to their defaults for `NaN` or negative values (and for `Infinity` where unbounded makes no sense, e.g. `maxInlineTextChars`).
 - Server-side `validateUIMessages` needs an id: `toVercelAIUIMessage(ready, { id, metadata })`. `sendMessage` generates one when omitted.
 - `useChat().sendMessage` does not reject on network/model errors (they land in `error`), so the composer is not restored automatically. Show `error` and let users recall the prompt with `ArrowUp`, or keep `clearOnSubmit` and re-insert `payload` yourself.
 - Files that should not be inlined (large videos, archives) stay as text placeholders (`[Attached file: name (type)]`). Upload them yourself and supply `resolveAttachmentUrl: (file) => uploadedUrls.get(file.id)`.
@@ -352,7 +352,7 @@ const hosted = await uploadAttachments(
 await sendMessage(toVercelAIUIMessage(hosted)); // file parts point at the hosted URLs
 ```
 
-Returned URLs must be `https:`/`http:` (validated with `sanitizeUrl`); anything else is reported to `onError` and the attachment is left unchanged. The URL is stored in `meta.url`, which serializers use when there is no inlined `dataUrl` (a browser-local `blob:` preview no longer hides it).
+Returned URLs must be `https:`/`http:` (validated with `sanitizeUrl`); anything else is reported to `onError` and the attachment is left unchanged. Return `null`/`undefined` to skip a file without an error. The URL is stored in `meta.url`, which serializers use when there is no inlined `dataUrl`; it wins over a browser-local `blob:` preview, even with `allowBlobUrls: true`.
 
 ## Recipe: MCP prompts as `/commands`, resources as `@mentions`
 
@@ -373,5 +373,6 @@ const { prompts, resources } = getMcpReferences(payload);
 ```
 
 - Accepts either the list result (`{ prompts }` / `{ resources }`) or the array. Structural types only: no dependency on the MCP SDK.
-- Names, titles and descriptions come from MCP servers and are untrusted: control and bidi-override characters are stripped, whitespace collapsed, and lengths capped (`maxLabelLength` 80, `maxDescriptionLength` 200). Items with invalid names/URIs (empty, whitespace, control characters) are skipped. promptbox renders them as text, never HTML, and never fetches resource URIs.
+- Names, titles and descriptions come from MCP servers and are untrusted: control, bidi and zero-width characters are stripped, whitespace collapsed, and lengths capped (`maxLabelLength` 80, `maxDescriptionLength` 200). Items with invalid names/URIs (empty, whitespace, control/bidi/zero-width characters, URIs without a scheme, `javascript:`/`vbscript:`/`data:` URIs) are skipped. promptbox renders them as text, never HTML, and never fetches resource URIs; do not turn a resource URI into a link in a custom `renderToken` without `sanitizeUrl`.
+- `getMcpReferences()` returns client-submitted data as is: on the server, re-validate `server`, `name`/`uri` and arguments against your own `listPrompts()` / `listResources()` results before calling `prompts/get` / `resources/read`.
 - Prompt items insert `/name` commands; resource items insert `@uri` mentions (the chip shows the title/name).

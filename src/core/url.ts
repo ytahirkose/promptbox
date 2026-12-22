@@ -2,7 +2,7 @@ const SAFE_IMAGE_DATA_RE =
   /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
 
 const SAFE_FILE_DATA_RE =
-  /^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv))(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
+  /^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv|tab-separated-values))(?:;[a-z0-9.+-]+=[a-z0-9.+-]+)*(?:;base64)?,/i;
 
 // `/\\host` is normalised to `//host` (protocol-relative) by browsers, so a
 // backslash anywhere in a "relative" URL is rejected.

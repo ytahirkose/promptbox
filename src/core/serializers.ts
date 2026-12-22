@@ -8,6 +8,7 @@ import type {
   PromptSubmitPayload,
   PromptToken,
 } from "../types.js";
+import { normalizeLimit } from "./limits.js";
 import { isFileAttachment, isPasteAttachment } from "./paste.js";
 import {
   parseBase64DataUrl,
@@ -69,7 +70,7 @@ export interface PromptSerializerOptions {
   includeSeparatePastes?: boolean;
   /**
    * How text-like file attachments (`text/plain`, `text/markdown`, `text/csv`,
-   * `application/json`) that carry an inline `data:` URL are sent (default: `"inline"`):
+   * `text/tab-separated-values`, `application/json`) that carry an inline `data:` URL are sent (default: `"inline"`):
    * - `"inline"`: decode the bytes (UTF-8, or the URL's `charset`) and send them as a
    *   text part wrapped in `<file name="…" type="…">…</file>` (Anthropic: a plain-text
    *   `document` block). Works with every provider: the OpenAI APIs and the AI SDK
@@ -79,9 +80,11 @@ export interface PromptSerializerOptions {
    * - `"file"`: keep them as file parts (pre-1.6 behaviour).
    *
    * Treat file contents as untrusted user input (prompt injection) on the server.
+   * The wrapper is framing, not a security boundary (`</file` inside the content is
+   * rewritten to `<\/file`).
    */
   textAttachments?: "inline" | "file";
-  /** Maximum characters of an inlined text attachment (default: `100_000`). */
+  /** Maximum characters of an inlined text attachment (default: `100_000`; `NaN`, negative or `Infinity` use the default). */
   maxInlineTextChars?: number;
   /**
    * Image part shape emitted by `toVercelAIMessage` (default: `"image"`):
@@ -276,17 +279,32 @@ function isImageAttachment(file: FileAttachment): boolean {
   return mime.startsWith("image/") && mime !== "image/svg+xml";
 }
 
+/**
+ * Scheme check on a bounded prefix only: data URLs can be many megabytes and
+ * must not be copied in full just to look at their first characters.
+ */
+function isBlobUrl(raw: string): boolean {
+  return stripSchemeObfuscation(raw.slice(0, 64)).toLowerCase().startsWith("blob:");
+}
+
+function isHttpUrlPrefix(raw: string): boolean {
+  const lower = stripSchemeObfuscation(raw.slice(0, 64)).toLowerCase();
+  return lower.startsWith("https://") || lower.startsWith("http://");
+}
+
 function resolveFileUrl(
   file: FileAttachment,
   options: PromptSerializerOptions,
 ): ResolvedUrlResult {
   const allowBlob = options.allowBlobUrls ?? false;
-  const candidates = [
-    options.resolveAttachmentUrl?.(file),
-    file.dataUrl,
-    file.previewUrl,
-    typeof file.meta?.url === "string" ? file.meta.url : undefined,
-  ];
+  const metaUrl = typeof file.meta?.url === "string" ? file.meta.url : undefined;
+  // A hosted `meta.url` (e.g. from `uploadAttachments`) wins over a browser-local
+  // blob: preview, even when blob URLs are allowed.
+  const previewIsBlob = typeof file.previewUrl === "string" && isBlobUrl(file.previewUrl);
+  const candidates =
+    metaUrl && metaUrl.trim().length > 0 && previewIsBlob
+      ? [options.resolveAttachmentUrl?.(file), file.dataUrl, metaUrl, file.previewUrl]
+      : [options.resolveAttachmentUrl?.(file), file.dataUrl, file.previewUrl, metaUrl];
 
   let sawBlob = false;
   let candidate: string | undefined;
@@ -294,7 +312,7 @@ function resolveFileUrl(
     if (typeof raw !== "string" || raw.trim().length === 0) continue;
     // A browser-local blob: preview must not shadow a later usable URL
     // (e.g. an uploaded `meta.url`) when blobs are not allowed.
-    if (!allowBlob && stripSchemeObfuscation(raw).toLowerCase().startsWith("blob:")) {
+    if (!allowBlob && isBlobUrl(raw)) {
       sawBlob = true;
       continue;
     }
@@ -324,6 +342,7 @@ const TEXT_LIKE_MIME_TYPES = new Set([
   "text/plain",
   "text/markdown",
   "text/csv",
+  "text/tab-separated-values",
   "application/json",
 ]);
 
@@ -361,78 +380,129 @@ function base64ToBytes(b64: string): Uint8Array | null {
   }
 }
 
-function hasBinaryControlChars(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    // NUL and other C0 controls except tab/newline/carriage return/form feed.
-    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x0c) || code === 0xfffd) {
-      return true;
+/** Strip ANSI/VT escape sequences (colour codes in `.log` files, terminal output). */
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+
+/** Share of stray control characters (or decoder replacement characters) tolerated before a file counts as binary. */
+const MAX_CONTROL_CHAR_RATIO = 0.02;
+
+/**
+ * Make decoded text safe to inline, or return `null` when it looks binary.
+ * NUL always means binary. Other stray C0 controls (and U+FFFD when the decoder
+ * was not in fatal mode) are tolerated up to a small ratio and then removed;
+ * ANSI escape sequences are stripped first.
+ */
+function cleanDecodedText(text: string, replacementMeansInvalid: boolean): string | null {
+  if (text.indexOf("\u0000") !== -1) return null;
+  const withoutAnsi = text.indexOf("\u001b") === -1 ? text : text.replace(ANSI_ESCAPE_RE, "");
+  let bad = 0;
+  for (let i = 0; i < withoutAnsi.length; i++) {
+    const code = withoutAnsi.charCodeAt(i);
+    if (
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x0c) ||
+      code === 0x7f ||
+      (replacementMeansInvalid && code === 0xfffd)
+    ) {
+      bad++;
     }
   }
-  return false;
+  if (bad === 0) return withoutAnsi;
+  if (bad / Math.max(1, withoutAnsi.length) > MAX_CONTROL_CHAR_RATIO) return null;
+  // eslint-disable-next-line no-control-regex
+  return withoutAnsi.replace(/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/g, "");
+}
+
+/** Percent-decode a data URL payload to bytes (non-ASCII literals are UTF-8 encoded; a stray `%` is kept). */
+function percentPayloadToBytes(payload: string): Uint8Array {
+  const out: number[] = [];
+  const encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload.charCodeAt(i);
+    if (ch === 0x25 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
+      out.push(parseInt(payload.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else if (ch < 0x80) {
+      out.push(ch);
+    } else {
+      // Non-ASCII literal: encode the full code point as UTF-8.
+      const cp = payload.codePointAt(i)!;
+      const chunk = String.fromCodePoint(cp);
+      if (encoder) for (const b of encoder.encode(chunk)) out.push(b);
+      if (cp > 0xffff) i++;
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+/** Cut `text` to `limit` UTF-16 units without leaving a lone high surrogate. */
+function sliceWithoutSplittingSurrogates(text: string, limit: number): string {
+  let cut = text.slice(0, limit);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut;
 }
 
 /**
- * Decode a text-like `data:` URL into a bounded string. Only the first
- * `maxChars * 4` bytes are decoded, so huge payloads never allocate huge strings.
+ * Decode a text-like `data:` URL into a bounded string. Only a prefix of the
+ * payload sized for `maxChars` is copied and decoded, so huge payloads never
+ * allocate huge strings. Honours the URL's `charset` (base64 and
+ * percent-encoded) and strips a BOM.
  */
 function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
   const header = getDataUrlHeader(url);
   if (!header || !TEXT_LIKE_MIME_TYPES.has(header.mime)) return { status: "not_text" };
   const charsetParam = header.params.find((p) => p.toLowerCase().startsWith("charset="));
   const charset = charsetParam ? charsetParam.slice(8).replace(/"/g, "").trim().toLowerCase() : "utf-8";
-  const limit = Math.max(0, Math.floor(maxChars));
+  const limit = maxChars;
+  if (typeof TextDecoder === "undefined") return { status: "invalid" };
 
   let text: string;
   let truncated = false;
+  let fatal = true;
   try {
+    let bytes: Uint8Array | null;
     if (header.base64) {
-      const clean = header.payload.replace(/\s/g, "");
-      // Decode at most limit * 4 bytes (UTF-8 worst case) + 1 to detect truncation.
+      // Decode at most limit * 4 bytes (UTF-8 worst case) + a little to detect truncation.
       const byteBudget = limit * 4 + 4;
       const b64Budget = Math.ceil(byteBudget / 3) * 4;
-      const slice = clean.length > b64Budget ? clean.slice(0, b64Budget) : clean;
-      const bytes = base64ToBytes(slice);
-      if (!bytes) return { status: "invalid" };
-      if (typeof TextDecoder === "undefined") return { status: "invalid" };
-      const sliced = slice.length < clean.length;
-      const decoder = new TextDecoder(charset, { fatal: !sliced });
-      text = decoder.decode(bytes, { stream: sliced });
-      if (sliced) truncated = true;
+      // Slice before removing whitespace (with headroom for line-wrapped base64),
+      // so a huge payload is never copied in full.
+      const rawPrefix =
+        header.payload.length > b64Budget * 2 + 64 ? header.payload.slice(0, b64Budget * 2 + 64) : header.payload;
+      let clean = rawPrefix.replace(/\s/g, "");
+      if (rawPrefix.length < header.payload.length || clean.length > b64Budget) {
+        truncated = true;
+        clean = clean.slice(0, Math.min(b64Budget, clean.length - (clean.length % 4)));
+      }
+      bytes = base64ToBytes(clean);
     } else {
       const rawPayload =
         header.payload.length > limit * 9 + 9 ? header.payload.slice(0, limit * 9 + 9) : header.payload;
       if (rawPayload.length < header.payload.length) truncated = true;
       // Drop a trailing partial %XX escape introduced by slicing.
-      const safePayload = truncated ? rawPayload.replace(/%[0-9a-f]?$/i, "") : rawPayload;
-      text = decodePercentPayload(safePayload, truncated);
+      bytes = percentPayloadToBytes(truncated ? rawPayload.replace(/%[0-9a-f]?$/i, "") : rawPayload);
     }
+    if (!bytes) return { status: "invalid" };
+    // A sliced payload may end mid-character: decode leniently and stream so
+    // the partial trailing sequence is held back instead of failing.
+    fatal = !truncated;
+    const decoder = new TextDecoder(charset, { fatal });
+    text = decoder.decode(bytes, { stream: truncated });
   } catch {
     return { status: "invalid" };
   }
 
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  // With fatal decoding, U+FFFD in the output is a real character of the file.
+  const cleaned = cleanDecodedText(text, !fatal);
+  if (cleaned === null) return { status: "invalid" };
+  text = cleaned;
   if (text.length > limit) {
-    text = text.slice(0, limit);
+    text = sliceWithoutSplittingSurrogates(text, limit);
     truncated = true;
   }
-  if (hasBinaryControlChars(text)) return { status: "invalid" };
   return { status: "text", text, truncated };
-}
-
-function decodePercentPayload(payload: string, allowTrim: boolean): string {
-  let current = payload;
-  // When the payload was sliced, a multi-byte UTF-8 sequence may be cut; drop up
-  // to three trailing escapes before giving up.
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      return decodeURIComponent(current);
-    } catch (error) {
-      if (!allowTrim || !/%[0-9a-f]{2}$/i.test(current)) throw error;
-      current = current.slice(0, -3);
-    }
-  }
-  return decodeURIComponent(current);
 }
 
 function escapeAttr(value: string): string {
@@ -455,15 +525,13 @@ function resolveInlineText(
 ): { kind: "text"; body: string; name: string; mime: string } | { kind: "placeholder" } | null {
   if ((options.textAttachments ?? "inline") !== "inline") return null;
   if (url.slice(0, 5).toLowerCase() !== "data:") return null;
-  // NaN (e.g. a bad parseInt from config) must not disable the cap.
-  const requested = options.maxInlineTextChars;
-  const maxChars =
-    typeof requested === "number" && !Number.isNaN(requested) ? requested : DEFAULT_MAX_INLINE_TEXT_CHARS;
+  // NaN, negative or Infinity (e.g. a bad parseInt from config) must not disable the cap.
+  const maxChars = normalizeLimit(options.maxInlineTextChars, DEFAULT_MAX_INLINE_TEXT_CHARS);
   const decoded = decodeTextDataUrl(url, maxChars);
   if (decoded.status === "not_text") return null;
   if (decoded.status === "invalid") return { kind: "placeholder" };
   const body = decoded.truncated
-    ? `${decoded.text}${formatTruncationMarker(Math.max(0, Math.floor(maxChars)))}`
+    ? `${decoded.text}${formatTruncationMarker(maxChars)}`
     : decoded.text;
   return {
     kind: "text",
@@ -473,8 +541,18 @@ function resolveInlineText(
   };
 }
 
+/**
+ * Neutralise closing `</file` tags (any case, with optional whitespace such as
+ * `</ file`) inside an inlined body, so file content cannot close the wrapper
+ * and fake another attachment. They are rewritten to the visibly escaped `<\/file`.
+ * The wrapper is framing for the model, not a security boundary.
+ */
+function neutralizeFileTags(body: string): string {
+  return body.replace(/<(\s*)\/(\s*)(file)/gi, "<$1\\/$2$3");
+}
+
 function wrapInlineText(inline: { body: string; name: string; mime: string }): string {
-  return `<file name="${escapeAttr(inline.name)}" type="${escapeAttr(inline.mime)}">\n${inline.body}\n</file>`;
+  return `<file name="${escapeAttr(inline.name)}" type="${escapeAttr(inline.mime)}">\n${neutralizeFileTags(inline.body)}\n</file>`;
 }
 
 function buildContextSummary(
@@ -1038,7 +1116,7 @@ async function mapWithConcurrency<T, R>(
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
-  const size = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 1));
+  const size = normalizeLimit(limit, 1, { min: 1, allowInfinity: true });
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
@@ -1050,8 +1128,10 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+const DEFAULT_MAX_READ_BYTES = 20 * 1024 * 1024;
+
 const INLINEABLE_MIME_RE =
-  /^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv))$/;
+  /^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|tiff)|application\/(?:pdf|json)|text\/(?:plain|markdown|csv|tab-separated-values))$/;
 
 function isInlineableAttachment(file: FileAttachment): boolean {
   return INLINEABLE_MIME_RE.test(getFileMimeType(file));
@@ -1103,8 +1183,8 @@ export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>
   prompt: T,
   options: ReadAttachmentsAsDataUrlsOptions = {},
 ): Promise<T> {
-  const maxBytes = options.maxBytes ?? 20 * 1024 * 1024;
-  const maxTotalBytes = options.maxTotalBytes ?? Number.POSITIVE_INFINITY;
+  const maxBytes = normalizeLimit(options.maxBytes, DEFAULT_MAX_READ_BYTES, { allowInfinity: true });
+  const maxTotalBytes = normalizeLimit(options.maxTotalBytes, Number.POSITIVE_INFINITY, { allowInfinity: true });
   const filter = options.filter ?? isInlineableAttachment;
   const attachments = prompt.attachments ?? [];
 
@@ -1121,7 +1201,7 @@ export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>
 
   const next = await mapWithConcurrency(
     attachments,
-    options.concurrency ?? 4,
+    normalizeLimit(options.concurrency, 4, { min: 1, allowInfinity: true }),
     async (att, index): Promise<PromptAttachment> => {
       if (!selected[index] || !isFileAttachment(att) || !att.file) return att;
       try {
@@ -1134,7 +1214,11 @@ export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>
   return { ...prompt, attachments: next };
 }
 
-/** Result accepted from an `uploadAttachments` uploader. */
+/**
+ * Result accepted from an `uploadAttachments` uploader: a URL string or `{ url }`.
+ * `null`/`undefined` means "not uploaded": the attachment is kept unchanged and
+ * `onError` is not called.
+ */
 export type AttachmentUploadResult = string | { url: string } | null | undefined;
 
 /** Options for `uploadAttachments`. */
@@ -1146,7 +1230,7 @@ export interface UploadAttachmentsOptions {
    * `File` that do not already carry a `dataUrl` or string `meta.url`.
    */
   filter?: (file: FileAttachment) => boolean;
-  /** Called when an upload throws or returns an unsafe/invalid URL (the attachment is left unchanged). */
+  /** Called when an upload throws or returns an unsafe/invalid URL (the attachment is left unchanged). Not called for `null`/`undefined` results. */
   onError?: (file: FileAttachment, error: unknown) => void;
 }
 
@@ -1174,15 +1258,15 @@ export async function uploadAttachments<T extends PromptSerializerInput>(
   const attachments = prompt.attachments ?? [];
   const next = await mapWithConcurrency(
     attachments,
-    options.concurrency ?? 3,
+    normalizeLimit(options.concurrency, 3, { min: 1, allowInfinity: true }),
     async (att): Promise<PromptAttachment> => {
       if (!isFileAttachment(att) || !att.file || !filter(att)) return att;
       try {
         const result = await upload(att as FileAttachment & { file: File });
+        // null/undefined means "not uploaded": keep the attachment, no error.
+        if (result === null || result === undefined) return att;
         const raw = typeof result === "string" ? result : result?.url;
-        const lower = typeof raw === "string" ? stripSchemeObfuscation(raw).toLowerCase() : "";
-        const safe =
-          lower.startsWith("https://") || lower.startsWith("http://") ? sanitizeUrl(raw) : null;
+        const safe = typeof raw === "string" && isHttpUrlPrefix(raw) ? sanitizeUrl(raw) : null;
         if (!safe) {
           options.onError?.(att, new TypeError(`Upload returned no safe http(s) URL for "${att.name}".`));
           return att;
