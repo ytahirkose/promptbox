@@ -66,6 +66,15 @@ describe("B3/F1: text attachments are inlined as text (textAttachments)", () => 
     expect(responses[1]).toMatchObject({ type: "input_file", filename: "notes.txt" });
   });
 
+  it("treats a NaN maxInlineTextChars as the default cap instead of unbounded", () => {
+    const big = "b".repeat(100_050);
+    const parts = toVercelAIMessage(payload([textAtt(`data:text/plain;base64,${b64(big)}`)]), {
+      maxInlineTextChars: Number.NaN,
+    }).content;
+    const text = (parts[1] as { text: string }).text;
+    expect(text).toContain("[… truncated after 100000 characters]");
+  });
+
   it("caps inlined text and marks the truncation (base64 and percent-encoded)", () => {
     const big = "a".repeat(5000);
     const parts = toVercelAIMessage(payload([textAtt(`data:text/plain;base64,${b64(big)}`)]), {

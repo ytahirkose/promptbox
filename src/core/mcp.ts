@@ -70,7 +70,9 @@ function cleanText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
   let out = "";
   let prevSpace = false;
-  for (const ch of value) {
+  // Bound the work on untrusted, possibly huge server strings before scanning.
+  const input = value.length > max * 4 + 16 ? value.slice(0, max * 4 + 16) : value;
+  for (const ch of input) {
     const code = ch.codePointAt(0)!;
     const isControl =
       code <= 0x1f ||

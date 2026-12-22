@@ -455,7 +455,10 @@ function resolveInlineText(
 ): { kind: "text"; body: string; name: string; mime: string } | { kind: "placeholder" } | null {
   if ((options.textAttachments ?? "inline") !== "inline") return null;
   if (url.slice(0, 5).toLowerCase() !== "data:") return null;
-  const maxChars = options.maxInlineTextChars ?? DEFAULT_MAX_INLINE_TEXT_CHARS;
+  // NaN (e.g. a bad parseInt from config) must not disable the cap.
+  const requested = options.maxInlineTextChars;
+  const maxChars =
+    typeof requested === "number" && !Number.isNaN(requested) ? requested : DEFAULT_MAX_INLINE_TEXT_CHARS;
   const decoded = decodeTextDataUrl(url, maxChars);
   if (decoded.status === "not_text") return null;
   if (decoded.status === "invalid") return { kind: "placeholder" };
