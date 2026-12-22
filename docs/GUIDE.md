@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.5.0** — zero-dependency headless AI prompt composer (`~16.8 KB` min+gzip core / `~24.2 KB` min+gzip with React 18/19 bindings).
+Complete guide for **`promptbox` v1.6.0** — zero-dependency headless AI prompt composer (`~19.5 KB` min+gzip core / `~24.7 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.5.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~16.8 KB core / ~24.2 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~19.5 KB core / ~24.7 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -21,7 +21,8 @@ Complete guide for **`promptbox` v1.5.0** — zero-dependency headless AI prompt
 | `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
 | `ArrowUp`/`ArrowDown` history + draft | Manual | Manual | Manual | **Built-in (`maxSentHistory`, preserves chips)** |
 | Voice dictation (`Web Speech`) | Manual | Manual | Plugin | **Built-in (`createWebSpeechDictation`, `<PromptBox.VoiceButton />`)** |
-| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`)** |
+| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`)** |
+| MCP prompts / resources in the composer | Manual | Manual | Manual | **Built-in (`mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences`)** |
 | Streaming / Stop ergonomics | Manual | Manual | Manual | **Built-in (`isStreaming`, `onStop`, `<PromptBox.SubmitButton />` send/stop toggle, `<PromptBox.StopButton />`)** |
 | Failed async `onSubmit` rollback | Manual | Manual | Manual | **Built-in (`isSubmitting` + restore)** |
 | Email / URL non-trigger (`a@b.com`) | Manual regex | Manual | Plugin config | **Built-in boundary check** |
@@ -42,7 +43,8 @@ Optional peer dependencies (only needed for `promptbox/react`): `react >= 18.0.0
 ### shadcn/ui v4 Registry Block
 
 ```bash
-npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json
+npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json
+# or: https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json
 ```
 
 ### Next.js App Router
@@ -53,7 +55,11 @@ npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/mai
 
 ## Headless Tailwind v4 / shadcn Recipe
 
-`promptbox` ships zero CSS and exposes ARIA attributes plus `data-*` state hooks (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-active`, `data-token-kind`).
+`promptbox` ships zero CSS and exposes ARIA attributes plus `data-*` state hooks:
+- Root: `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`.
+- `<PromptBox.SubmitButton>`: `data-promptbox-submit`, `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`. `<PromptBox.AttachButton>`: `data-promptbox-attach` (hidden input: `data-promptbox-file-input`). `<PromptBox.StopButton>`: `data-promptbox-stop`, `data-streaming`. `<PromptBox.VoiceButton>`: `data-promptbox-voice`, `data-state`, `data-listening`, `data-supported`, `data-interim`. `<PromptBox.Trigger>`: `data-promptbox-trigger`, `data-active`.
+- `<PromptBox.Popover>`: `data-open`, `data-loading`, `data-placement="top|bottom"`; options: `data-active`, `aria-selected`.
+- Overlay, chips & attachments: `data-highlight-overlay`, `data-token-kind="text|mention|command|paste|attachment"`, `data-promptbox-token-id`, `data-hovered`, `data-paste-kind`, `data-attachment-preview`, `data-promptbox-token-preview`.
 
 ```tsx
 "use client";
@@ -181,6 +187,8 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 3. `keyCode === 229`
 4. Safari/WebKit's `< 50ms` post-`compositionend` timing window
 
+If a keyboard layout or IME never fires `compositionend` (dead keys, some Android keyboards), blurring the textarea clears the composing flag so `Enter` keeps working.
+
 ### 3. `<PromptBox.HighlightOverlay />` Alignment, Zero Ghosting & Interactive Inspection
 `<PromptBox.HighlightOverlay />` mirrors every layout-affecting computed CSS property (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `wordSpacing`, `tabSize`, `whiteSpace`, `wordBreak`, `overflowWrap`, `padding`, `border`, `clientWidth`, `clientHeight`, `scrollTop`, `scrollLeft`) from `<PromptBox.Input />` via `ResizeObserver` + passive `scroll`.
 - The overlay and every span inside it (including token chips) are `pointer-events: none`, so typing, caret placement, and mouse text selection always reach the `<textarea>`.
@@ -194,7 +202,7 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 | --- | --- |
 | `Enter` | Select active popover item (when open) or submit prompt (when closed; `submitMode="enter"`, the default) |
 | `Cmd/Ctrl + Enter` | Submit (`submitMode="enter"` or `"mod-enter"`) |
-| `Shift + Enter` | Insert newline (with `submitMode="mod-enter"`, plain `Enter` also inserts a newline) |
+| `Shift + Enter` | Insert newline (with `submitMode="mod-enter"`, plain `Enter` also inserts a newline; with `newlineOnTouchEnter`, plain `Enter` inserts a newline on touch / coarse-pointer devices) |
 | `Tab` | Select active popover item when trigger menu is open |
 | `Escape` | Dismiss trigger popover / token preview; otherwise call `onStop` while streaming |
 | `ArrowUp` / `ArrowDown` | Navigate popover items (when open) or submitted prompt history (at top/bottom line, preserving chips & draft) |
@@ -209,6 +217,8 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 - **Preview URL cleanup**: after a cleared submission settles successfully, `blob:` `previewUrl`s of the submitted attachments are revoked (use `payload.attachments[i].file` for uploads). Set `revokePreviewUrlsOnSubmit: false` if you keep rendering those URLs (you then own revocation).
 - **Enter with an open popover but nothing to select** (async results loading or "No matches") dismisses the popover instead of submitting the raw `@query`; press Enter again to submit.
 - **File picker**: `<PromptBox.AttachButton />` (or `addFiles(fileList)` / `createFileAttachments(fileList)`) runs picked files through the same validation as paste and drop.
+- **Office / spreadsheet pastes**: Excel, Google Sheets, Word and Numbers put copied cells on the clipboard as text, HTML **and** a rendered image, so a default paste adds both the text and an image attachment (the same problem is reported for other composers, e.g. vercel/ai-elements#509). Pass `pasteFilesWithText="prefer-text"` to keep only the text when the clipboard has non-empty text plus an HTML flavour; screenshots and copied image files still attach normally. The default stays `"both"`.
+- **MIME inference**: browsers often report an empty `File.type` for `.md`, `.csv` or `.json`. With `inferMimeType` (default `true`) promptbox infers the type from the extension (`inferMimeTypeFromName`) so `accept="text/*"` and `readAttachmentsAsDataUrls` treat those files correctly. Known types reported by the browser are never changed; pass `inferMimeType: false` to keep `application/octet-stream`.
 - **File & clipboard handling**: Configure `accept`, `maxFileSize`, `maxFiles`, `onFilesAdded`, and `onFileRejected`. Image `blob:` preview URLs are revoked automatically on removal, `clear({ clearAttachments: true })`, and `destroy()`. Synthetic filename text accompanying pasted clipboard images is deduped via `shouldSkipSyntheticFilenamePaste`.
 
 ---
@@ -239,16 +249,16 @@ Automatically exposes CSS vars `--promptbox-caret-top`, `--promptbox-caret-left`
 `<PromptBox.Attachments showTokens={true}>` renders inline atomic chips, tray `PasteAttachment` items (Preview / Expand / Remove), and `<img>` file thumbnails, or accepts a render-prop `{ tokens, attachments, removeToken, expandPaste, removeAttachment }`.
 
 ### `<PromptBox.SubmitButton>`
-Send button. Disabled unless `state.canSubmit` (non-empty text/attachments, not disabled, no pending submit, not streaming). With `stopWhenStreaming` (default `true`) it turns into a stop control while `state.canStop` (`isStreaming` + `onStop`). Exposes `data-promptbox-submit`, `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`; children may be a render prop `({ status, canSubmit, isStopAction })`.
+Send button. Disabled unless `state.canSubmit` (non-empty text/attachments, not `disabled` or `readOnly`, no pending submit, not streaming). With `stopWhenStreaming` (default `true`) it turns into a stop control while `state.canStop` (`isStreaming` + `onStop`), also in `readOnly` mode. After a click it moves focus back to the textarea (`refocusInput`, default `true`; pass `refocusInput={false}` to keep focus on the button). `readOnly` only blocks UI submission (button and `Enter`); a programmatic `engine.submit()` still sends. Exposes `data-promptbox-submit`, `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`; children may be a render prop `({ status, canSubmit, isStopAction })`.
 
 ### `<PromptBox.AttachButton>`
-Opens a hidden `<input type="file">` (`accept` defaults to the composer's `accept`; `multiple` defaults to `maxFiles !== 1`; extra `inputProps`) and adds picked files via `addFiles()`.
+Opens a hidden (`display: none`) `<input type="file">` (`accept` defaults to the composer's `accept`; `multiple` defaults to `maxFiles !== 1`; extra `inputProps`) and adds picked files via `addFiles()`. Prop changes (`accept`, `maxFiles`) apply on the same render.
 
 ### `<PromptBox.StopButton>` & `<PromptBox.VoiceButton>`
 Standalone stop control (`hideWhenIdle`) and Web Speech / custom `DictationAdapter` dictation toggle.
 
 ### `usePromptBox(options)`
-Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
+Returns `{ engine, state, options, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`. `options` holds the options resolved for the current render (props, or `engine.getOptions()` for an external `engine`); read it in custom controls instead of `engine.getOptions()`, which is synced after render.
 
 ---
 
@@ -285,12 +295,12 @@ const payload = engine.submit(); // { text, displayText, tokens, mentions, comma
 Core exports include:
 - **Engine**: `createPromptEngine`, `PromptEngine`
 - **Token stream**: `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `serializeTokens`, `getDisplayText`, `getTokenSpans`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `normalizeTokens`, `cloneToken`, `cloneTokens`, `countLines`
-- **Paste & files**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `createFileAttachments`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `normalizePastedText`, `isPasteAttachment`, `isFileAttachment`
+- **Paste & files**: `analyzePaste`, `classifyPasteKind`, `extractFilesFromClipboard`, `createFileAttachments(files, { inferMimeType })`, `inferMimeTypeFromName`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `normalizePastedText`, `isPasteAttachment`, `isFileAttachment`
 - **Triggers, caret & history**: `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`
 
 ---
 
-## Recipe: Vercel AI SDK `useChat` (AI SDK 5+)
+## Recipe: Vercel AI SDK `useChat` (AI SDK 5, 6 and 7)
 
 ```tsx
 "use client";
@@ -306,7 +316,8 @@ export function Composer() {
       onStop={stop}
       accept="image/*,.pdf,.txt,.md,.csv,.json"
       onSubmit={async (payload) => {
-        // Reads each attachment's File into a data: URL (images, PDF, text; <= 20 MiB by default).
+        // Reads each attachment's File into a data: URL (images, PDF, text; <= 20 MiB each by default).
+        // Text files are then sent as text parts, which every provider accepts.
         const ready = await readAttachmentsAsDataUrls(payload);
         await sendMessage(toVercelAIUIMessage(ready)); // { role: "user", parts: [text, FileUIPart...] }
       }}
@@ -320,6 +331,47 @@ export function Composer() {
 }
 ```
 
-- On the server use `convertToModelMessages(messages)` as usual. If you build model messages yourself, `toVercelAIMessage(ready)` emits `{ type: "image" | "file", ..., mediaType }` parts (with legacy `mimeType` kept for AI SDK 4).
+- On the server use `convertToModelMessages(messages)` as usual (async since AI SDK 6). If you build model messages yourself, `toVercelAIMessage(ready)` returns a `{ role: "user" }` message that type-checks as an AI SDK `ModelMessage` (`streamText({ messages: [msg] })`, no cast). Image parts default to `{ type: "image", image, mediaType }` (legacy `mimeType` kept for AI SDK 4); AI SDK 7 deprecated that part, so pass `imagePart: "file"` to emit `{ type: "file", data, mediaType: "image/png" }`.
+- **Text attachments** (`text/plain`, `text/markdown`, `text/csv`, `application/json`) are decoded and sent as a text part `<file name="notes.txt" type="text/plain">…</file>` (`textAttachments: "inline"`, the default). The OpenAI APIs and the AI SDK OpenAI provider reject `text/plain` file parts, so this works with every provider. Inlined text is capped by `maxInlineTextChars` (default `100_000`) with a visible `[… truncated after N characters]` marker; invalid or binary bytes mislabeled as text fall back to the `[Attached file: …]` placeholder. `textAttachments: "file"` restores file parts. File contents are user input: treat them as untrusted on the server (prompt injection).
+- `readAttachmentsAsDataUrls(payload, { maxBytes, maxTotalBytes, concurrency, filter })`: `maxTotalBytes` caps the total inlined bytes (files that do not fit stay placeholders); `concurrency` (default `4`) bounds parallel reads.
+- Server-side `validateUIMessages` needs an id: `toVercelAIUIMessage(ready, { id, metadata })`. `sendMessage` generates one when omitted.
+- `useChat().sendMessage` does not reject on network/model errors (they land in `error`), so the composer is not restored automatically. Show `error` and let users recall the prompt with `ArrowUp`, or keep `clearOnSubmit` and re-insert `payload` yourself.
 - Files that should not be inlined (large videos, archives) stay as text placeholders (`[Attached file: name (type)]`). Upload them yourself and supply `resolveAttachmentUrl: (file) => uploadedUrls.get(file.id)`.
-- `toOpenAIContentParts(ready)` and `toAnthropicContentBlocks(ready)` pick up the same inlined data (base64 image / PDF document blocks).
+- `toOpenAIContentParts(ready)` (Chat Completions: images, PDF `file` parts, text inlined), `toOpenAIResponsesContent(ready)` (Responses API: `input_text`, `input_image`, `input_file` with `file_data` or `file_url`) and `toAnthropicContentBlocks(ready)` (base64 image, PDF and plain-text document blocks) pick up the same inlined data.
+
+## Recipe: hosted uploads instead of base64
+
+```ts
+import { uploadAttachments, toVercelAIUIMessage } from "promptbox";
+
+const hosted = await uploadAttachments(
+  payload,
+  async (att) => (await fetch("/api/upload", { method: "POST", body: att.file })).text(), // returns an https: URL
+  { concurrency: 3, onError: (att, err) => console.warn(att.name, err) },
+);
+await sendMessage(toVercelAIUIMessage(hosted)); // file parts point at the hosted URLs
+```
+
+Returned URLs must be `https:`/`http:` (validated with `sanitizeUrl`); anything else is reported to `onError` and the attachment is left unchanged. The URL is stored in `meta.url`, which serializers use when there is no inlined `dataUrl` (a browser-local `blob:` preview no longer hides it).
+
+## Recipe: MCP prompts as `/commands`, resources as `@mentions`
+
+```tsx
+import { getMcpReferences, mcpPromptsToTriggerItems, mcpResourcesToTriggerItems } from "promptbox";
+
+// Client: lists come from your MCP client (e.g. @modelcontextprotocol/sdk, use-mcp, an API route).
+const triggers = [
+  { char: "/", items: mcpPromptsToTriggerItems(await client.listPrompts(), { server: "github" }) },
+  { char: "@", items: mcpResourcesToTriggerItems(await client.listResources(), { server: "github" }) },
+];
+<PromptBox triggers={triggers} onSubmit={(payload) => send(payload)} />;
+
+// Server: resolve what the user referenced before calling the model.
+const { prompts, resources } = getMcpReferences(payload);
+// prompts:   [{ type: "prompt", name, server, arguments: [{ name, required }] }] -> prompts/get
+// resources: [{ type: "resource", uri, server, mimeType }]                      -> resources/read
+```
+
+- Accepts either the list result (`{ prompts }` / `{ resources }`) or the array. Structural types only: no dependency on the MCP SDK.
+- Names, titles and descriptions come from MCP servers and are untrusted: control and bidi-override characters are stripped, whitespace collapsed, and lengths capped (`maxLabelLength` 80, `maxDescriptionLength` 200). Items with invalid names/URIs (empty, whitespace, control characters) are skipped. promptbox renders them as text, never HTML, and never fetches resource URIs.
+- Prompt items insert `/name` commands; resource items insert `@uri` mentions (the chip shows the title/name).

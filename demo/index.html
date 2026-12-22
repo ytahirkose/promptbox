@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>promptbox v1.5.0 — Live React 19 AI Prompt Playground</title>
+    <title>promptbox v1.6.0 — Live React 19 AI Prompt Playground</title>
+    <link rel="alternate" type="text/plain" title="llms.txt" href="./llms.txt" />
     <script type="importmap">
       {
         "imports": {
@@ -468,7 +469,7 @@
         <div>
           <div class="brand">
             <h1>promptbox Playground</h1>
-            <span class="badge">v1.5.0 · Zero-Dep</span>
+            <span class="badge">v1.6.0 · Zero-Dep</span>
             <span class="status-badge" data-mode="fallback">Pure Engine Fallback</span>
           </div>
           <p class="subtitle">
@@ -647,17 +648,51 @@
           importFirst([
             "./dist/index.js",
             "../dist/index.js",
-            "https://esm.sh/promptbox@1.5.0",
+            "https://esm.sh/promptbox@1.6.0",
           ]),
           importFirst([
             "./dist/react.js",
             "../dist/react.js",
-            "https://esm.sh/promptbox@1.5.0/react?external=react,react-dom",
+            "https://esm.sh/promptbox@1.6.0/react?external=react,react-dom",
           ]),
         ]);
 
         const { createElement: h, useState, useRef, useEffect } = React;
-        const { toVercelAIMessage, toVercelAIUIMessage, toOpenAIContentParts, toAnthropicContentBlocks } = corePkg;
+        const {
+          toVercelAIMessage,
+          toVercelAIUIMessage,
+          toOpenAIContentParts,
+          toOpenAIResponsesContent,
+          toAnthropicContentBlocks,
+          mcpPromptsToTriggerItems,
+          mcpResourcesToTriggerItems,
+          getMcpReferences,
+        } = corePkg;
+
+        // Shapes returned by an MCP client's listPrompts() / listResources().
+        const MCP_PROMPTS = {
+          prompts: [
+            {
+              name: "summarize_issue",
+              title: "Summarize issue",
+              description: "MCP prompt from a demo GitHub server",
+              arguments: [{ name: "issue", required: true }],
+            },
+          ],
+        };
+        const MCP_RESOURCES = {
+          resources: [
+            {
+              uri: "github://ytahirkose/promptbox/issues/1",
+              name: "issue-1",
+              title: "Issue #1",
+              description: "MCP resource (never fetched by promptbox)",
+              mimeType: "application/json",
+            },
+          ],
+        };
+        const MCP_COMMAND_ITEMS = mcpPromptsToTriggerItems(MCP_PROMPTS, { server: "demo-github" });
+        const MCP_RESOURCE_ITEMS = mcpResourcesToTriggerItems(MCP_RESOURCES, { server: "demo-github" });
         const { PromptBox } = reactPkg;
 
         function JsonCard({ title, data }) {
@@ -751,15 +786,15 @@
           };
 
           const triggers = [
-            { char: "@", items: FILE_ITEMS },
-            { char: "/", tokenKind: "command", items: CMD_ITEMS },
+            { char: "@", items: [...FILE_ITEMS, ...MCP_RESOURCE_ITEMS] },
+            { char: "/", tokenKind: "command", items: [...CMD_ITEMS, ...MCP_COMMAND_ITEMS] },
           ];
 
           const pasteJsonSample = (ctx) => {
             const sample = JSON.stringify(
               {
                 service: "promptbox-api",
-                version: "1.5.0",
+                version: "1.6.0",
                 records: Array.from({ length: 18 }, (_, i) => ({
                   id: i + 1,
                   token: `@file_${i}.ts`,
@@ -823,9 +858,10 @@
               collapsePasteLines: 12,
               isStreaming,
               onStop: stopStreaming,
+              pasteFilesWithText: "prefer-text",
               onTokenHover: (tok) => setHoveredToken(tok),
               onSubmit: (payload) => {
-                setSubmittedPayload(payload);
+                setSubmittedPayload({ ...payload, mcpReferences: getMcpReferences(payload) });
                 setIsStreaming(true);
                 if (streamTimerRef.current) clearTimeout(streamTimerRef.current);
                 streamTimerRef.current = setTimeout(() => {
@@ -848,7 +884,7 @@
                       "div",
                       { className: "brand" },
                       h("h1", null, "promptbox Playground"),
-                      h("span", { className: "badge" }, "v1.5.0 · Zero-Dep"),
+                      h("span", { className: "badge" }, "v1.6.0 · Zero-Dep"),
                       h(
                         "span",
                         { className: "status-badge", "data-mode": "react" },
@@ -1016,7 +1052,7 @@
                     h(
                       "div",
                       { className: "toolbar" },
-                      ["vercel-ui", "vercel", "openai", "anthropic"].map((fmt) =>
+                      ["vercel-ui", "vercel", "openai", "openai-responses", "anthropic"].map((fmt) =>
                         h(
                           "button",
                           {
@@ -1045,7 +1081,9 @@
                             ? toVercelAIMessage(payload, { includeContext: true })
                             : serializerView === "openai"
                               ? toOpenAIContentParts(payload, { includeContext: true })
-                              : toAnthropicContentBlocks(payload, { includeContext: true });
+                              : serializerView === "openai-responses"
+                                ? toOpenAIResponsesContent(payload, { includeContext: true })
+                                : toAnthropicContentBlocks(payload, { includeContext: true });
                         return JSON.stringify(data, null, 2);
                       })(),
                     ),

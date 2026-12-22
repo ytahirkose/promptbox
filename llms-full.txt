@@ -1,6 +1,6 @@
-# promptbox v1.5.0 — Complete Reference
+# promptbox v1.6.0 — Complete Reference
 
-> Zero-dependency headless AI prompt composer (`~16.8 KB` min+gzip core; `~24.2 KB` min+gzip with React 18/19 bindings).
+> Zero-dependency headless AI prompt composer (`~19.5 KB` min+gzip core; `~24.7 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, tree-shakeable).
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -10,7 +10,7 @@
 ```bash
 npm install promptbox
 # Or shadcn v4 registry:
-npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json
+npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json
 ```
 
 Package exports:
@@ -32,7 +32,7 @@ Package exports:
 - `TokenPreviewRect`, `ActivePreviewToken`, `TokenCursor`
 
 ### Attachments (`PromptAttachment`)
-- `FileAttachment`: `{ id: string; kind?: "file"; name: string; type: string; size: number; file?: File; previewUrl?: string; dataUrl?: string; meta?: Record<string, unknown> }` (`dataUrl` is filled by `readAttachmentsAsDataUrls` and preferred by serializers)`
+- `FileAttachment`: `{ id: string; kind?: "file"; name: string; type: string; size: number; file?: File; previewUrl?: string; dataUrl?: string; meta?: Record<string, unknown> }` (`dataUrl` is filled by `readAttachmentsAsDataUrls` and preferred by serializers; `meta.url` is filled by `uploadAttachments`; serializer URL order: `resolveAttachmentUrl` -> `dataUrl` -> `previewUrl` -> `meta.url`, skipping `blob:` URLs unless `allowBlobUrls`)
 - `PasteAttachment`: `{ id: string; kind: "paste"; label: string; lineCount: number; charCount: number; pasteKind: PasteKind; content: string }`
 - `RejectedFile`: `{ file: FileAttachment; reason: "maxFiles" | "maxFileSize" | "accept"; message: string }`
 
@@ -42,11 +42,11 @@ Package exports:
 - `pasteMode?: "tray" | "inline"` (default `"tray"`), `collapsePaste?: boolean`, `collapsePasteLines?: number` (default `12`), `collapsePasteChars?: number` (default `800`)
 - `maxUndoStack?: number` (default `100`)
 - `maxHistory?: number` (default `50`), `maxSentHistory?: number` (takes precedence over `maxHistory`; `0` disables recording), `initialHistory?: readonly (string | PromptToken[])[]`
-- `allowEmptySubmit?: boolean`, `submitOnEnter?: boolean` (default `true`), `submitMode?: "enter" | "mod-enter" | "none"` (overrides `submitOnEnter`; `"mod-enter"` = Enter newline, Cmd/Ctrl+Enter submit), `clearOnSubmit?: boolean | "always"` (default `true`), `allowConcurrentSubmit?: boolean` (default `false`)
+- `allowEmptySubmit?: boolean`, `submitOnEnter?: boolean` (default `true`), `submitMode?: "enter" | "mod-enter" | "none"` (overrides `submitOnEnter`; `"mod-enter"` = Enter newline, Cmd/Ctrl+Enter submit), `newlineOnTouchEnter?: boolean` (default `false`; Enter = newline on `(pointer: coarse)` devices), `clearOnSubmit?: boolean | "always"` (default `true`), `allowConcurrentSubmit?: boolean` (default `false`)
 - `isStreaming?: boolean` (default `false`), `onStop?: () => void`
-- `disabled?: boolean`, `readOnly?: boolean`
-- `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`
-- `onSubmit`, `onSubmitError`, `revokePreviewUrlsOnSubmit` (default `true`), `onChange`, `onFilesAdded`, `onFileRejected`
+- `disabled?: boolean`, `readOnly?: boolean` (`readOnly` blocks UI submit: `canSubmit` is `false`, SubmitButton/Enter do nothing; programmatic `engine.submit()` still sends)
+- `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`, `inferMimeType?: boolean` (default `true`: an empty `File.type` is inferred from the extension), `pasteFilesWithText?: "both" | "prefer-text"` (default `"both"`; `"prefer-text"` drops files when a paste has non-empty `text/plain` plus `text/html`, e.g. Excel/Sheets/Word)
+- `onSubmit`, `onSubmitError`, `revokePreviewUrlsOnSubmit` (default `true`), `onChange`, `onFilesAdded` (paste, drop, `addFiles` / AttachButton, `addAttachments`), `onFileRejected`
 
 ### Engine State (`PromptEngineState`)
 `tokens`, `cursor`, `displayText`, `serializedText`, `cursorOffset`, `isEmpty`, `isSubmitting`, `isStreaming`, `canSubmit`, `canStop`, `disabled`, `readOnly`, `activeTrigger`, `triggerItems`, `triggerLoading`, `activeItemIndex`, `attachments`, `canUndo`, `canRedo`, `historyIndex`.
@@ -74,14 +74,22 @@ Methods:
 - Types: `DictationAdapter`, `DictationCallbacks`, `DictationError`, `DictationState`, `SpeechRecognitionLike`, `SpeechRecognitionConstructorLike`, `SpeechRecognitionHostLike`, `WebSpeechDictationOptions`
 
 ### Multimodal AI SDK Serializers (`src/core/serializers.ts`)
-- `toVercelAIUIMessage(prompt, options?): VercelAIUIMessage` — `{ role, parts: [{type:"text",text}, {type:"file",mediaType,filename,url}] }` for `useChat().sendMessage()` (AI SDK 5+)
-- `toVercelAIMessage(prompt, options?: PromptSerializerOptions): VercelAIMessage` — model message for `streamText({ messages })`; image/file parts carry `mediaType` (AI SDK 5+) and legacy `mimeType`
-- `readAttachmentsAsDataUrls(prompt, { maxBytes?: number = 20 MiB, filter? }): Promise<typeof prompt>` — returns a copy whose file attachments have `dataUrl` (default filter: raster images, PDF, JSON, text/plain, Markdown, CSV)
+- `toVercelAIUIMessage(prompt, options?: VercelAIUIMessageOptions): VercelAIUIMessage` — `{ id?, role, parts: [{type:"text",text}, {type:"file",mediaType,filename,url}], metadata? }` for `useChat().sendMessage()` (AI SDK 5/6/7); `options.id` / `options.metadata` are copied when given (server-side `validateUIMessages` needs an id)
+- `toVercelAIMessage(prompt, options?)` — overloaded: without `role` (or `role: "user"`) returns `VercelAIUserMessage` (`role: "user"`, assignable to AI SDK `ModelMessage` / `UserModelMessage`); with another role returns `VercelAIMessage`. Image parts: `{ type: "image", image, mediaType, mimeType }` by default, or `{ type: "file", data, mediaType, mimeType, filename }` with `imagePart: "file"` (AI SDK 7 deprecated the `image` part). File parts carry `mediaType` + legacy `mimeType`
+- `readAttachmentsAsDataUrls(prompt, { maxBytes?: number = 20 MiB, maxTotalBytes?: number = Infinity, concurrency?: number = 4, filter? }): Promise<typeof prompt>` — returns a copy whose file attachments have `dataUrl` (default filter: raster images, PDF, JSON, text/plain, Markdown, CSV); files are budgeted in attachment order
 - `readFileAsDataUrl(blob, mediaType?): Promise<string>`
-- `toOpenAIContentParts(prompt, options?: PromptSerializerOptions): OpenAIContentPart[]`
-- `toAnthropicContentBlocks(prompt, options?: PromptSerializerOptions): AnthropicContentBlock[]`
-- Options: `role`, `includeContext`, `resolveAttachmentUrl`, `allowBlobUrls` (default `false`), `onUnsafeUrl` (`"omit" | "placeholder" | "throw"`, default `"omit"`), `includeFilePlaceholders` (default `true`), `imageDetail`, `includeSeparatePastes` (default `false`).
+- `uploadAttachments(prompt, upload: (att) => Promise<string | { url } | null | undefined>, { concurrency?: number = 3, filter?, onError? }): Promise<typeof prompt>` — stores safe `http(s)` URLs in `meta.url`; unsafe results and errors go to `onError` and leave the attachment unchanged
+- `toOpenAIContentParts(prompt, options?): OpenAIContentPart[]` — Chat Completions (`text`, `image_url`, `file` for PDF data URLs)
+- `toOpenAIResponsesContent(prompt, options?): OpenAIResponsesContentPart[]` — Responses API (`input_text`, `input_image { image_url, detail }` (detail defaults to `"auto"`), `input_file { filename, file_data }` or `input_file { file_url }`)
+- `toAnthropicContentBlocks(prompt, options?): AnthropicContentBlock[]` — text, image (URL/base64), PDF document (URL/base64), plain-text document (inlined text files)
+- Options: `role`, `includeContext`, `resolveAttachmentUrl`, `allowBlobUrls` (default `false`), `onUnsafeUrl` (`"omit" | "placeholder" | "throw"`, default `"omit"`), `includeFilePlaceholders` (default `true`), `imageDetail`, `includeSeparatePastes` (default `false`), `textAttachments` (`"inline" | "file"`, default `"inline"`: `text/plain|markdown|csv` and `application/json` data URLs are decoded (UTF-8 or the URL `charset`) and sent as `<file name="…" type="…">…</file>` text / an Anthropic `{type:"document", source:{type:"text"}}`; invalid or binary bytes -> placeholder), `maxInlineTextChars` (default `100000`; longer text ends with `[… truncated after N characters]`), `imagePart` (`"image" | "file"`, `toVercelAIMessage` only, default `"image"`).
 - Never mutates input payload; strictly validates URLs via `sanitizeUrl`.
+
+### MCP Trigger Adapters (`src/core/mcp.ts`)
+- `mcpPromptsToTriggerItems(prompts | { prompts }, { server?, maxLabelLength? = 80, maxDescriptionLength? = 200 }): TriggerItem[]` — `kind: "command"`, `value: name`, `label: title ?? name`, `data.mcp = { type: "prompt", name, server?, arguments }`
+- `mcpResourcesToTriggerItems(resources | { resources }, options?): TriggerItem[]` — `kind: "mention"`, `value: uri`, `label: title ?? name ?? last URI segment`, `data.mcp = { type: "resource", uri, server?, mimeType? }` (URIs are never fetched)
+- `getMcpReferences(payload): { prompts, resources }` — deduplicated MCP references from submitted mention/command tokens
+- Types: `McpPromptLike`, `McpPromptArgumentLike`, `McpResourceLike`, `McpTriggerItemOptions`, `McpTokenReference`, `McpReferences` (structural; no MCP SDK dependency). Untrusted text: control/bidi characters stripped, whitespace collapsed, length capped; invalid names/URIs skipped.
 
 ### URL Safety (`src/core/url.ts`)
 - `sanitizeUrl(rawUrl, { allowBlob?, imageOnlyData?, allowRelative? }): string | null`
@@ -89,7 +97,7 @@ Methods:
 ### Budget, Draft, Paste, Triggers, Caret, History & Token Utilities
 - `estimateTextTokens`, `estimatePromptTokens` (`src/core/budget.ts`)
 - `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter` (`src/core/draft.ts`)
-- `normalizePastedText`, `classifyPasteKind`, `analyzePaste`, `extractFilesFromClipboard`, `createFileAttachments`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `isPasteAttachment`, `isFileAttachment`, `pasteAttachmentToToken` (`src/core/paste.ts`)
+- `normalizePastedText`, `classifyPasteKind`, `analyzePaste`, `extractFilesFromClipboard(dataTransfer, { inferMimeType? })`, `createFileAttachments(files, { inferMimeType? })`, `inferMimeTypeFromName(name)`, `shouldSkipSyntheticFilenamePaste`, `matchesAccept`, `validateAttachments`, `revokeAttachmentPreviewUrl`, `isPasteAttachment`, `isFileAttachment`, `pasteAttachmentToToken` (`src/core/paste.ts`)
 - `detectActiveTrigger`, `fuzzyFilterItems` (`src/core/triggers.ts`)
 - `getCaretCoordinates` (`src/core/caret.ts`)
 - `UndoStack`, `PromptHistory` (`src/core/history.ts`)
@@ -100,7 +108,7 @@ Methods:
 ## React 18/19 API (`promptbox/react`)
 
 ### `usePromptBox(options?: UsePromptBoxOptions)`
-Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, recallPreviousPrompt, recallNextPrompt, getSentHistory, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
+Returns `{ engine, state, options, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, recallPreviousPrompt, recallNextPrompt, getSentHistory, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 ### Compound Components
 - `<PromptBox>`: Context provider + drag/drop root (`data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`).
@@ -113,5 +121,5 @@ Returns `{ engine, state, inputRef, listboxId, getOptionId, isDragging, getCaret
 - `<PromptBox.Chip token={...} />`: Removable/expandable chip.
 - `<PromptBox.VoiceButton>` (`PromptBoxVoiceButton`): Accessible Web Speech / custom-adapter dictation toggle (`aria-pressed`, `aria-label`, SSR hydration-safe `isSupported`, interim preview via render prop & `data-interim`, non-clobbering undoable caret insertion, auto-abort on unmount / `isStreaming` / `disabled` / `readOnly`).
 - `<PromptBox.StopButton>` (`PromptBoxStopButton`): Accessible `type="button"` stop trigger (`aria-label="Stop generating"`, `hideWhenIdle`, `data-streaming`, disabled when idle).
-- `<PromptBox.SubmitButton>` (`PromptBoxSubmitButton`): Send button disabled unless `state.canSubmit`; with `stopWhenStreaming` (default `true`) it becomes a stop control while `state.canStop` (`aria-label` "Send message" / "Stop generating", `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`, render prop `({ status, canSubmit, isStopAction })`).
-- `<PromptBox.AttachButton>` (`PromptBoxAttachButton`): Opens a hidden `<input type="file">` (`accept` defaults to the composer's `accept`, `multiple` defaults to `maxFiles !== 1`, `inputProps`) and calls `addFiles()`; files are validated like paste/drop.
+- `<PromptBox.SubmitButton>` (`PromptBoxSubmitButton`): Send button disabled unless `state.canSubmit`; refocuses the textarea after a click (`refocusInput`, default `true`); with `stopWhenStreaming` (default `true`) it becomes a stop control while `state.canStop` (`aria-label` "Send message" / "Stop generating", `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`, render prop `({ status, canSubmit, isStopAction })`).
+- `<PromptBox.AttachButton>` (`PromptBoxAttachButton`): Opens a hidden (`display: none`) `<input type="file">` (`accept` defaults to the composer's `accept`, `multiple` defaults to `maxFiles !== 1`, `inputProps`) and calls `addFiles()`; files are validated like paste/drop.

@@ -1,18 +1,19 @@
-# promptbox (v1.5.0)
+# promptbox (v1.6.0)
 
-> Zero-dependency headless AI prompt composer (~16.8 KB min+gzip core / ~24.2 KB min+gzip with React) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`), send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
+> Zero-dependency headless AI prompt composer (~19.5 KB min+gzip core / ~24.7 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
+- Full reference for agents: https://ytahirkose.github.io/promptbox/llms-full.txt
 
 ## Install
 
 - npm: `npm install promptbox`
-- shadcn v4 registry: `npx shadcn@latest add https://raw.githubusercontent.com/ytahirkose/promptbox/main/registry/prompt-composer.json`
+- shadcn v4 registry: `npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json`
 
 ## Entrypoints
 
-- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `createWebSpeechDictation`, `isWebSpeechSupported`, `toVercelAIUIMessage`, `toVercelAIMessage`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `createFileAttachments`, `toOpenAIContentParts`, `toAnthropicContentBlocks`, `sanitizeUrl`, `estimatePromptTokens`, `estimateTextTokens`, `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
+- `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `createWebSpeechDictation`, `isWebSpeechSupported`, `toVercelAIUIMessage`, `toVercelAIMessage`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `uploadAttachments`, `createFileAttachments`, `inferMimeTypeFromName`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences`, `sanitizeUrl`, `estimatePromptTokens`, `estimateTextTokens`, `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
 - `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.TokenPreview`, `PromptBoxTokenPreview`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `PromptBox.VoiceButton`, `PromptBoxVoiceButton`, `PromptBox.StopButton`, `PromptBoxStopButton`, `PromptBox.SubmitButton`, `PromptBoxSubmitButton`, `PromptBox.AttachButton`, `PromptBoxAttachButton`, `usePromptBox`, `usePromptBoxContext`).
 
 ## Key Options (`PromptBoxOptions`)
@@ -23,8 +24,10 @@
 - `maxSentHistory?: number` (alias taking precedence over `maxHistory`; default: `50`; `0` disables recording).
 - `isStreaming?: boolean` (default: `false`), `onStop?: () => void` — guards double submit on `Enter`/`submit()` while streaming, enables `Escape` -> `onStop` when popover/preview are closed, and activates `<PromptBox.StopButton />`.
 - `value?: string`, `defaultValue?: string`, `initialValue?: string`, `initialTokens?: PromptToken[]`, `initialHistory?: readonly (string | PromptToken[])[]`.
-- `submitMode?: "enter" | "mod-enter" | "none"` (default `"enter"`; `"none"` when `submitOnEnter: false`). `"mod-enter"`: Enter = newline, Cmd/Ctrl+Enter = submit.
-- `disabled?: boolean`, `readOnly?: boolean`.
+- `submitMode?: "enter" | "mod-enter" | "none"` (default `"enter"`; `"none"` when `submitOnEnter: false`). `"mod-enter"`: Enter = newline, Cmd/Ctrl+Enter = submit. `newlineOnTouchEnter?: boolean` (default `false`): Enter = newline on touch devices.
+- `disabled?: boolean`, `readOnly?: boolean` (`readOnly` blocks UI submit; `engine.submit()` still works).
+- `pasteFilesWithText?: "both" | "prefer-text"` (default `"both"`): `"prefer-text"` drops the rendered image Excel/Sheets/Word add next to copied text.
+- `inferMimeType?: boolean` (default `true`): infer an empty `File.type` from the extension (`.md` -> `text/markdown`).
 - `clearOnSubmit?: boolean | "always"` (default: `true`; restores pre-submit state if `onSubmit` throws or returns/resolves `false`).
 - `allowConcurrentSubmit?: boolean` (default: `false`).
 - `maxFiles?: number`, `maxFileSize?: number`, `accept?: string | string[]`, `onFileRejected?: (rejected) => void`, `onFilesAdded?: (files) => void`.
@@ -40,9 +43,9 @@
 
 ## Engine State (`PromptEngineState`, highlights)
 
-- `canSubmit` (disabled/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
+- `canSubmit` (disabled/readOnly/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
 
-## Quick React Example (v1.5.0, Vercel AI SDK `useChat`)
+## Quick React Example (v1.6.0, Vercel AI SDK `useChat`)
 
 ```tsx
 import { useChat } from "@ai-sdk/react";
@@ -54,7 +57,7 @@ const { sendMessage, status, stop } = useChat();
 <PromptBox
   isStreaming={status === "submitted" || status === "streaming"}
   onStop={stop}
-  accept="image/*,.pdf"
+  accept="image/*,.pdf,.txt,.md,.csv,.json"
   triggers={[{ char: "@", items: [{ id: "1", label: "app.ts", value: "src/app.ts" }] }]}
   onSubmit={async (payload) => {
     await sendMessage(toVercelAIUIMessage(await readAttachmentsAsDataUrls(payload)));
@@ -80,16 +83,31 @@ const { sendMessage, status, stop } = useChat();
 ```ts
 import {
   readAttachmentsAsDataUrls, toVercelAIUIMessage, toVercelAIMessage,
-  toOpenAIContentParts, toAnthropicContentBlocks,
+  toOpenAIContentParts, toOpenAIResponsesContent, toAnthropicContentBlocks,
 } from "promptbox";
 
-const ready = await readAttachmentsAsDataUrls(payload); // sets attachment.dataUrl (images/PDF/text, <= 20 MiB)
+const ready = await readAttachmentsAsDataUrls(payload); // sets attachment.dataUrl (images/PDF/text, <= 20 MiB each)
 const uiMsg = toVercelAIUIMessage(ready);      // client: useChat().sendMessage(uiMsg)
-const vercelMsg = toVercelAIMessage(ready, { includeContext: true }); // server: streamText({ messages }) (AI SDK 5+ mediaType)
-const openaiParts = toOpenAIContentParts(payload, { imageDetail: "high" });
-const anthropicBlocks = toAnthropicContentBlocks(payload);
+const modelMsg = toVercelAIMessage(ready, { includeContext: true }); // server: streamText({ messages: [modelMsg] }), typed as ModelMessage
+const chatParts = toOpenAIContentParts(ready, { imageDetail: "high" }); // OpenAI Chat Completions
+const responsesParts = toOpenAIResponsesContent(ready); // OpenAI Responses API
+const anthropicBlocks = toAnthropicContentBlocks(ready);
+// Text files (txt/md/csv/json) become text parts (<file name="…">…</file>, capped at maxInlineTextChars = 100000).
+// AI SDK 7: toVercelAIMessage(ready, { imagePart: "file" }) avoids the deprecated image part.
 // Unsafe URLs (javascript:, vbscript:, data:text/html, data:image/svg+xml) are rejected;
 // blob: URLs are omitted unless allowBlobUrls: true.
+```
+
+## MCP Prompts & Resources
+
+```ts
+import { getMcpReferences, mcpPromptsToTriggerItems, mcpResourcesToTriggerItems } from "promptbox";
+
+const triggers = [
+  { char: "/", items: mcpPromptsToTriggerItems(await client.listPrompts(), { server: "github" }) },
+  { char: "@", items: mcpResourcesToTriggerItems(await client.listResources(), { server: "github" }) },
+];
+const { prompts, resources } = getMcpReferences(payload); // server: prompts/get + resources/read
 ```
 
 ## Voice Dictation (Headless)
@@ -114,3 +132,7 @@ dictation.start();
 5. **DO NOT assume `blob:` URLs work in remote LLM APIs**: call `readAttachmentsAsDataUrls(payload)` first, or pass a `resolveAttachmentUrl` returning `https://` / `data:` URLs.
 6. **DO NOT hand-build send/stop or file-picker buttons**: use `<PromptBox.SubmitButton />` (reads `state.canSubmit` / `state.canStop`) and `<PromptBox.AttachButton />` (validated by `accept`, `maxFileSize`, `maxFiles`).
 7. **DO NOT pass `toVercelAIMessage()` output to `useChat().sendMessage`**: that is a model message; use `toVercelAIUIMessage()`.
+8. **DO NOT set `textAttachments: "file"` with OpenAI**: OpenAI Chat Completions and the AI SDK OpenAI provider reject `text/plain` file parts; the default `"inline"` sends text files as text.
+9. **DO NOT use `toOpenAIContentParts` for the Responses API**: use `toOpenAIResponsesContent`.
+10. **DO NOT expect `useChat().sendMessage` to reject on errors**: it resolves and sets `error`, so the composer does not restore the prompt; recall it with `ArrowUp`.
+11. **DO NOT trust attachment or MCP text**: file contents and MCP names/descriptions are user/server input (prompt injection); promptbox renders them as text only.

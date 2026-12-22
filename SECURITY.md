@@ -6,8 +6,8 @@ Only the latest minor release (`1.x`) receives active security fixes.
 
 | Version | Supported |
 | :--- | :--- |
-| `1.4.x` | Yes |
-| `< 1.4` | Upgrade to latest `1.x` |
+| `1.6.x` | Yes |
+| `< 1.6` | Upgrade to latest `1.x` |
 
 ## Scope & Threat Model
 
@@ -15,6 +15,9 @@ Only the latest minor release (`1.x`) receives active security fixes.
 
 - **XSS & Unsanitized HTML Rendering:** `PromptBox` renders tokens and highlight overlays as plain React/DOM text nodes (`textContent`) — avoid passing untrusted raw HTML into custom `renderToken` callbacks without sanitization.
 - **URL Allowlisting (`sanitizeUrl`, serializers, `<PromptBox.Attachments>`):** Attachment preview `<img>` elements and multimodal serializers (`toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`) enforce an explicit protocol/MIME allowlist — rejecting `javascript:`, `vbscript:`, `file:`, `data:text/html`, `data:application/xhtml+xml`, `data:image/svg+xml`, and ASCII control-character obfuscation (e.g. `java\tscript:`). Serializers reject `blob:` URLs by default unless `allowBlobUrls: true` is opted in.
+- **Untrusted text sent to models:** With `textAttachments: "inline"` (default) the serializers decode text attachments into the prompt. Decoding is bounded (`maxInlineTextChars`, only the needed prefix of a base64 payload is decoded) and invalid/binary bytes fall back to a placeholder, but the content is user input: treat it, like `payload.text`, as untrusted on the server (prompt injection).
+- **MCP metadata:** `mcpPromptsToTriggerItems` / `mcpResourcesToTriggerItems` treat server-provided names, titles and descriptions as untrusted: control and bidi-override characters are stripped and lengths capped; promptbox renders them as text (never HTML) and never fetches resource URIs.
+- **Uploads:** `uploadAttachments` only stores `http(s)` URLs that pass `sanitizeUrl`; the upload itself is your callback (no network calls inside promptbox).
 - **Prototype Pollution Guard:** `cloneTokens()` and `deserializeDraft()` recursively strip `__proto__`, `constructor`, and `prototype` keys from token `meta` and `data` records and handle circular references safely.
 - **File & Paste Guardrails:** Always configure `maxFiles`, `maxFileSize`, and `accept` on untrusted user inputs, and validate uploaded blobs server-side before persistence.
 - **Clipboard, IME & Dictation Data:** Paste-to-chip content and voice transcripts are stored as structured strings and never evaluated as code. `createWebSpeechDictation` detaches all `SpeechRecognition` listeners on `stop()`, `abort()`, `onend`, and component unmount.

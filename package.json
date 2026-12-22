@@ -1,7 +1,7 @@
 {
   "name": "promptbox",
-  "version": "1.5.0",
-  "description": "Zero-dependency headless AI prompt composer with inline @mentions, /commands, Smart Paste-Collapse, send/stop SubmitButton, file picker, voice dictation, Vercel AI SDK (useChat UI + model messages), OpenAI and Anthropic serializers, IME safety, and undo/redo.",
+  "version": "1.6.0",
+  "description": "Zero-dependency headless React AI prompt composer: @mentions, /commands, paste-collapse, attachments, voice, send/stop, IME safety, and Vercel AI SDK / OpenAI / Anthropic / MCP serializers.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -79,7 +79,12 @@
     "chat-composer",
     "prompt-input",
     "file-upload",
-    "autocomplete"
+    "autocomplete",
+    "mcp",
+    "model-context-protocol",
+    "shadcn",
+    "openai-responses",
+    "ai-sdk-7"
   ],
   "author": {
     "name": "Yasar Tahir Kose",
