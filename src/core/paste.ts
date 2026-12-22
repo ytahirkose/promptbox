@@ -28,7 +28,9 @@ const LOG_PATTERNS = [
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/m,
   /^\[(INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\]/im,
   /^(INFO|WARN|ERROR|DEBUG)\s*[:|-]/m,
-  /^\s+at\s+\S+\s+\(.*:\d+:\d+\)/m,
+  // Line-start indentation is `[ \t]`, not `\s`: under the `m` flag `^\s` would also
+  // consume newlines and make the scan quadratic on whitespace-heavy pastes.
+  /^[ \t]+at[ \t]+\S+[ \t]+\(.*:\d+:\d+\)/m,
   /^Traceback \(most recent call last\):/m,
 ];
 
@@ -38,7 +40,7 @@ const CODE_SIGNALS = [
   /\b(def|fn|pub fn|func|package|struct|impl)\s+\w+/,
   /=>\s*[{(]?/,
   /;[ \t]*$/m,
-  /^\s*<\/?[a-zA-Z][\w.-]*(?:\s|>)/m,
+  /^[ \t]*<\/?[a-zA-Z][\w.-]*(?:\s|>)/m,
   /#include\s+[<"]/,
 ];
 
