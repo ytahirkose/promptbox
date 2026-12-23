@@ -18,9 +18,15 @@ to every version published this way.
    `README.md`, `AGENTS.md`, `llms.txt`, `llms-full.txt`, `demo/index.html`).
 2. Merge to `main` with CI green.
 3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. `release.yml` checks the tag matches `package.json`, requires npm ≥ 11.5.1,
-   verifies registry signatures, runs `prepublishOnly` (typecheck, type tests, lint,
-   tests, build, dist smoke) and publishes.
+4. `release.yml` runs two jobs:
+   - `build` (read-only, no OIDC token): checks the tag equals `v` + `package.json`
+     version and that the tagged commit is on `origin/main`, runs `npm ci`,
+     `npm audit signatures`, typecheck, type tests, lint, tests, build and the dist smoke
+     test, then `npm pack` and uploads the tarball.
+   - `publish` (`environment: npm`, `id-token: write`): checks out nothing and installs
+     nothing; requires npm ≥ 11.5.1, skips with a notice if the version is already on
+     npm, and runs `npm publish <tarball> --provenance --ignore-scripts`. Versions with a
+     pre-release suffix (`1.7.0-rc.1`) go to the `next` dist-tag, never `latest`.
 5. Check the provenance badge on https://www.npmjs.com/package/promptbox.
 
 Manual `npm publish` from a laptop still works as a fallback (it has no provenance),

@@ -88,7 +88,7 @@ const anthropicBlocks = toAnthropicContentBlocks(ready); // text files -> plain-
 // Rejects javascript:, vbscript:, data:text/html, data:image/svg+xml & never mutates payload
 ```
 
-- Text attachments (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default, because OpenAI rejects `text/plain` file parts. Content is capped at `maxInlineTextChars` (100 000) with a visible truncation marker; `textAttachments: "file"` restores file parts. The wrapper is framing, not a security boundary: `</file` inside a file is shown as `<\/file`, and file content stays untrusted input.
+- Text attachments (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default, because OpenAI rejects `text/plain` file parts. Content is capped at `maxInlineTextChars` (100 000) with a visible truncation marker; `textAttachments: "file"` restores file parts. The wrapper is framing, not a security boundary: `</file` inside a file (any case, fullwidth, or with invisible characters) is shown as `<\/file`; HTML entities are left alone, and file content stays untrusted input.
 - AI SDK 7 deprecated the `image` content part: pass `imagePart: "file"` to `toVercelAIMessage` to emit `{ type: "file", mediaType: "image/png" }` instead.
 - Prefer hosted URLs over base64? `await uploadAttachments(payload, (att) => uploadToYourStorage(att.file))` stores the returned `https:` URL in `meta.url`, which every serializer sends.
 
@@ -105,7 +105,7 @@ const triggers = [
 const { prompts, resources } = getMcpReferences(payload); // -> prompts/get, resources/read
 ```
 
-Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control, bidi and zero-width characters are stripped and lengths capped; names/URIs containing them, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
+Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control and bidi characters become spaces, other invisible characters (zero-width, soft hyphen, variation selectors, Unicode tag characters and every other default-ignorable code point) are removed, and lengths are capped; names/URIs containing any of them, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
 
 ---
 
