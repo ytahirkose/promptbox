@@ -7,6 +7,15 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # tsup 9 requires Node ^22.18 || ^24.11 || >=26 (CI still builds on Node 20) and
+      # restructures the emitted .d.ts files: needs a coordinated migration.
+      - dependency-name: tsup
+        update-types: ["version-update:semver-major"]
+      # @types/node tracks the oldest Node line the toolchain supports, so src cannot
+      # use newer Node APIs by accident. Bump the major deliberately.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: development
