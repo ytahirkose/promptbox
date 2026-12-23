@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.6.2`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.6.3`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
