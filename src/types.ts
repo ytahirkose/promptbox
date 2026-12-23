@@ -347,7 +347,8 @@ export interface PromptBoxOptions {
   /**
    * Revoke `blob:` attachment preview URLs once a cleared submission settles
    * successfully (default: `true`). Set `false` if you keep rendering
-   * `payload.attachments[i].previewUrl` after submit (you then own revocation).
+   * `payload.attachments[i].previewUrl` after submit (you then own revocation):
+   * the engine then also leaves previews of attachments it rejects or refuses alone.
    */
   revokePreviewUrlsOnSubmit?: boolean;
   /** Callback fired when prompt text or tokens change. */

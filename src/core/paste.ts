@@ -385,8 +385,52 @@ export interface AttachmentValidationOptions {
   accept?: string | readonly string[];
 }
 
-/** Validate incoming attachments against `accept`, `maxFileSize`, and `maxFiles`. */
+/**
+ * Revoke the `blob:` previews of refused attachments, except a preview that is still
+ * shown: one whose attachment (same object or id) or URL is among `kept`.
+ *
+ * @internal
+ */
+export function releaseRefusedPreviews(
+  refused: readonly PromptAttachment[],
+  kept: readonly PromptAttachment[],
+): void {
+  for (const item of refused) {
+    if (!isFileAttachment(item) || !item.previewUrl) continue;
+    const shown = kept.some(
+      (att) =>
+        att === item ||
+        att.id === item.id ||
+        (isFileAttachment(att) && att.previewUrl === item.previewUrl),
+    );
+    if (!shown) revokeAttachmentPreviewUrl(item);
+  }
+}
+
+/**
+ * Validate incoming attachments against `accept`, `maxFileSize`, and `maxFiles`.
+ * Rejected files have their `blob:` previews revoked unless the same attachment or
+ * preview URL is in `existing` or among the accepted items.
+ */
 export function validateAttachments(
+  incoming: readonly PromptAttachment[],
+  existing: readonly PromptAttachment[],
+  options: AttachmentValidationOptions,
+): { accepted: PromptAttachment[]; rejected: RejectedFile[] } {
+  const result = checkAttachments(incoming, existing, options);
+  releaseRefusedPreviews(
+    result.rejected.map((r) => r.file),
+    [...existing, ...result.accepted],
+  );
+  return result;
+}
+
+/**
+ * `validateAttachments` without revoking anything.
+ *
+ * @internal
+ */
+export function checkAttachments(
   incoming: readonly PromptAttachment[],
   existing: readonly PromptAttachment[],
   options: AttachmentValidationOptions,
@@ -404,7 +448,6 @@ export function validateAttachments(
     }
 
     if (options.accept && !matchesAccept(item, options.accept)) {
-      revokeAttachmentPreviewUrl(item);
       rejected.push({
         file: item,
         reason: "accept",
@@ -414,7 +457,6 @@ export function validateAttachments(
     }
 
     if (options.maxFileSize !== undefined && item.size > options.maxFileSize) {
-      revokeAttachmentPreviewUrl(item);
       rejected.push({
         file: item,
         reason: "maxFileSize",
@@ -427,7 +469,6 @@ export function validateAttachments(
       options.maxFiles !== undefined &&
       existingFileCount + acceptedFileCount >= options.maxFiles
     ) {
-      revokeAttachmentPreviewUrl(item);
       rejected.push({
         file: item,
         reason: "maxFiles",

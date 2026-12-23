@@ -15,7 +15,7 @@ import type {
   TriggerItem,
   TriggerMatch,
 } from "../types.js";
-import { deserializeDraft, type SerializedPromptDraft } from "./draft.js";
+import { deserializeDraft, limitTokenDataDepth, type SerializedPromptDraft } from "./draft.js";
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
@@ -23,8 +23,9 @@ import {
   isFileAttachment,
   isPasteAttachment,
   pasteAttachmentToToken,
+  checkAttachments,
+  releaseRefusedPreviews,
   revokeAttachmentPreviewUrl,
-  validateAttachments,
 } from "./paste.js";
 import {
   cloneToken,
@@ -778,26 +779,32 @@ export class PromptEngine {
   /**
    * Validate and add file or paste attachments to the composer. Rejected items, and
    * every item while the composer is disabled or read-only, have their `blob:`
-   * previews revoked.
+   * previews revoked, unless that preview is still shown in the composer or
+   * `revokePreviewUrlsOnSubmit` is `false` (the caller then owns preview URLs).
    */
   addAttachments(items: readonly PromptAttachment[]): void {
+    // With `revokePreviewUrlsOnSubmit: false` the caller owns preview URLs: never revoke.
+    const releasePreviews = this.options.revokePreviewUrlsOnSubmit !== false;
     if (this.options.disabled || this.options.readOnly) {
       // Refused items are released like rejected ones, so `blob:` previews made by
-      // `createFileAttachments` do not leak; previews already in the composer are kept.
-      for (const item of items) {
-        if (!this.attachments.some((att) => att === item || att.id === item.id)) {
-          revokeAttachmentPreviewUrl(item);
-        }
-      }
+      // `createFileAttachments` do not leak. A preview still shown in the composer
+      // (same attachment, id or URL) is kept.
+      if (releasePreviews) releaseRefusedPreviews(items, this.attachments);
       return;
     }
     if (items.length === 0) return;
 
-    const { accepted, rejected } = validateAttachments(items, this.attachments, {
+    const { accepted, rejected } = checkAttachments(items, this.attachments, {
       maxFiles: this.options.maxFiles,
       maxFileSize: this.options.maxFileSize,
       accept: this.options.accept,
     });
+    if (releasePreviews) {
+      releaseRefusedPreviews(
+        rejected.map((r) => r.file),
+        [...this.attachments, ...accepted],
+      );
+    }
 
     if (accepted.length > 0) {
       this.attachments = [...this.attachments, ...accepted];
@@ -1194,7 +1201,8 @@ export class PromptEngine {
     const parsed =
       typeof draft === "string" ? deserializeDraft(draft) : (draft ?? null);
     if (!parsed || !Array.isArray(parsed.tokens)) return false;
-    this.setTokens(parsed.tokens, {
+    // A draft object skips `deserializeDraft`: bound its metadata depth the same way.
+    this.setTokens(typeof draft === "string" ? parsed.tokens : limitTokenDataDepth(parsed.tokens), {
       pasteAttachments: Array.isArray(parsed.pasteAttachments)
         ? parsed.pasteAttachments
         : [],
