@@ -274,6 +274,11 @@ function cleanLabel(text: string): string {
   return out.trim();
 }
 
+/** Attachment name as it leaves the library (placeholders, wrappers, titles, `filename` fields). */
+function fileLabel(file: FileAttachment): string {
+  return cleanLabel(file.name) || "attachment";
+}
+
 function getFileMimeType(file: FileAttachment): string {
   return (file.type || "application/octet-stream").trim().toLowerCase();
 }
@@ -384,9 +389,18 @@ function base64ToBytes(b64: string): Uint8Array | null {
   }
 }
 
-/** Strip ANSI/VT escape sequences (colour codes in `.log` files, terminal output). */
-// eslint-disable-next-line no-control-regex
-const ANSI_ESCAPE_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+/**
+ * Strip ANSI/VT escape sequences (colour codes in `.log` files, terminal output): 7-bit
+ * `ESC`-introduced sequences and the 8-bit C1 forms CSI (U+009B) and OSC (U+009D). OSC
+ * bodies stop at the next introducer, so the scan stays linear.
+ */
+const ANSI_ESCAPE_RE =
+  // eslint-disable-next-line no-control-regex
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])|\u009b[0-?]*[ -/]*[@-~]|\u009d[^\u0007\u001b\u009b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/g;
+
+function hasEscapeIntroducer(text: string): boolean {
+  return text.indexOf("\u001b") !== -1 || text.indexOf("\u009b") !== -1 || text.indexOf("\u009d") !== -1;
+}
 
 /** Share of stray control characters (or decoder replacement characters) tolerated before a file counts as binary. */
 const MAX_CONTROL_CHAR_RATIO = 0.02;
@@ -399,7 +413,7 @@ const MAX_CONTROL_CHAR_RATIO = 0.02;
  */
 function cleanDecodedText(text: string, replacementMeansInvalid: boolean): string | null {
   if (text.indexOf("\u0000") !== -1) return null;
-  const withoutAnsi = text.indexOf("\u001b") === -1 ? text : text.replace(ANSI_ESCAPE_RE, "");
+  const withoutAnsi = hasEscapeIntroducer(text) ? text.replace(ANSI_ESCAPE_RE, "") : text;
   let bad = 0;
   for (let i = 0; i < withoutAnsi.length; i++) {
     const code = withoutAnsi.charCodeAt(i);
@@ -540,7 +554,7 @@ function resolveInlineText(
   return {
     kind: "text",
     body,
-    name: cleanLabel(att.name) || "attachment",
+    name: fileLabel(att),
     mime: getDataUrlHeader(url)?.mime ?? getFileMimeType(att),
   };
 }
@@ -604,12 +618,14 @@ function buildContextSummary(
 // RFC 6838 type/subtype tokens (parameters are not shown in placeholders).
 const MIME_TOKEN_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 
-function formatFilePlaceholder(file: FileAttachment): string {
-  const name = cleanLabel(file.name) || "attachment";
-  // `type` can be set programmatically: never let it add lines or brackets to the text.
+/** MIME type shown in placeholder text: `type` can be set programmatically, so it must not add lines or brackets. */
+function placeholderMime(file: FileAttachment): string {
   const rawMime = getFileMimeType(file);
-  const mime = MIME_TOKEN_RE.test(rawMime) ? rawMime : "application/octet-stream";
-  return `[Attached file: ${name} (${mime})]`;
+  return MIME_TOKEN_RE.test(rawMime) ? rawMime : "application/octet-stream";
+}
+
+function formatFilePlaceholder(file: FileAttachment): string {
+  return `[Attached file: ${fileLabel(file)} (${placeholderMime(file)})]`;
 }
 
 function handleUnsafeUrl(
@@ -702,7 +718,7 @@ export function toVercelAIMessage(
         data: resolved.url,
         mediaType,
         mimeType: mediaType,
-        ...(att.name ? { filename: att.name } : {}),
+        ...(att.name ? { filename: fileLabel(att) } : {}),
       });
     } else if (resolved.isImage) {
       content.push({
@@ -716,7 +732,7 @@ export function toVercelAIMessage(
         data: resolved.url,
         mediaType,
         mimeType: mediaType,
-        filename: att.name,
+        filename: fileLabel(att),
       });
     }
   }
@@ -788,13 +804,13 @@ export function toOpenAIContentParts(
       parts.push({
         type: "file",
         file: {
-          filename: att.name,
+          filename: fileLabel(att),
           file_data: resolved.url,
         },
       });
     } else if (includePlaceholders) {
-      const name = cleanLabel(att.name) || "attachment";
-      const mime = getFileMimeType(att);
+      const name = fileLabel(att);
+      const mime = placeholderMime(att);
       parts.push({
         type: "text",
         text: `[Attached file: ${name} (${mime}): ${resolved.url}]`,
@@ -868,7 +884,7 @@ export function toOpenAIResponsesContent(
     } else if (resolved.url.slice(0, 5).toLowerCase() === "data:") {
       parts.push({
         type: "input_file",
-        filename: cleanLabel(att.name) || "attachment",
+        filename: fileLabel(att),
         file_data: resolved.url,
       });
     } else {
@@ -906,7 +922,7 @@ export function toAnthropicContentBlocks(
         media_type: "text/plain",
         data: paste.content,
       },
-      title: paste.label,
+      title: cleanLabel(paste.label),
     });
   }
 
@@ -980,7 +996,7 @@ export function toAnthropicContentBlocks(
         blocks.push({
           type: "document",
           source: { type: "url", url: resolved.url },
-          title: att.name,
+          title: fileLabel(att),
         });
         continue;
       }
@@ -993,7 +1009,7 @@ export function toAnthropicContentBlocks(
             media_type: "application/pdf",
             data: parsed.data,
           },
-          title: att.name,
+          title: fileLabel(att),
         });
         continue;
       }
@@ -1098,7 +1114,7 @@ export function toVercelAIUIMessage(
     parts.push({
       type: "file",
       mediaType: getFileMimeType(att),
-      ...(att.name ? { filename: att.name } : {}),
+      ...(att.name ? { filename: fileLabel(att) } : {}),
       url: resolved.url,
     });
   }
