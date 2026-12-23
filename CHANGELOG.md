@@ -10,16 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.6.3] - 2026-12-23
 
 ### Fixed
-- **`addAttachments()` leaked `blob:` previews on a disabled or read-only composer.** `engine.addAttachments(createFileAttachments(files))` returned early without releasing the object URLs it refused (each one keeps its `File` in memory until the page unloads). Refused items are now revoked like rejected ones; previews already shown in the composer are never revoked. **Behaviour change** only for callers that keep using attachments the engine refused.
-- **`deserializeDraft()` / `engine.loadDraft()` could throw.** A stored draft whose token `meta`/`data` was nested a few thousand levels deep (an 18 kB string) overflowed the stack (`RangeError`) instead of returning `null` / `false`. Drafts nested more than 100 levels deep are now treated as invalid.
+- **`addAttachments()` leaked `blob:` previews on a disabled or read-only composer.** `engine.addAttachments(createFileAttachments(files))` returned early without releasing the object URLs it refused (each one keeps its `File` in memory until the page unloads). Refused items are now revoked like rejected ones. **Behaviour change** only for callers that keep using attachments the engine refused.
+- **Rejected or refused attachments no longer revoke a preview that is still shown.** `addAttachments` and `validateAttachments` skip any preview whose attachment (same object or id) or `previewUrl` is in the composer or among the accepted items (before, re-adding a displayed attachment past `maxFiles` broke its thumbnail). With `revokePreviewUrlsOnSubmit: false` the caller owns preview URLs, and the engine no longer revokes previews of attachments it rejects or refuses.
+- **`deserializeDraft()` / `engine.loadDraft()` could throw.** A stored draft whose token `meta`/`data` was nested a few thousand levels deep (an 18 kB string) overflowed the stack (`RangeError`); a draft object passed to `loadDraft` did too. Token `meta`/`data` nested more than 100 levels deep is now dropped, and the token and the user's text are kept.
 
 ### Security
-- The `</file` neutralisation in inlined text attachments also covers C1 control characters (U+0080–U+009F, e.g. `<\u0085/file>`), which the text decoder keeps. **Output change** only for content containing such sequences.
-- Attachment names in placeholders (`[Attached file: …]`), the `<file name="…">` attribute and Anthropic document titles map C1 controls and U+2028/U+2029 (line/paragraph separators) to a space, like C0 controls, so a name cannot add lines to the prompt text.
+- The `</file` neutralisation in inlined text attachments also covers C1 control characters (U+0080–U+009F, e.g. `<\u0085/file>`), which the text decoder keeps. 8-bit CSI and OSC sequences (U+009B, U+009D) are stripped like their 7-bit `ESC [` / `ESC ]` forms. Not covered (the wrapper is framing, not a boundary): homoglyphs (`‹`, `〈`, Cyrillic `е`, `ﬁ`, …), combining marks, and format characters that are not default-ignorable (U+0600–0605, U+070F, U+FFF9–FFFB). **Output change** only for content containing such sequences.
+- Attachment names map C1 controls and U+2028/U+2029 (line/paragraph separators) to a space, like C0 controls, everywhere they leave the library: placeholders, the `<file name="…">` attribute, Anthropic document titles (text, PDF, separate pastes), and the `filename` of Vercel AI SDK, UI-message and OpenAI file parts (which previously passed the raw name, newlines included). An empty name becomes `attachment`. The OpenAI URL placeholder also shows `application/octet-stream` for a non-token MIME type, like the other placeholders.
 
 ### Changed
 - CI: `package-manager-cache: false` on every `setup-node` step of the release workflow and the Pages build, so a dependency cache can never feed a published artifact (setup-node enables caching automatically once `package.json` declares `packageManager`).
-- Dependabot ignores tsup and `@types/node` majors (tsup 9 needs Node ≥ 22.18 and changes the `.d.ts` layout; `@types/node` follows the oldest supported toolchain line).
+- Dependabot ignores tsup and `@types/node` majors (tsup 9 needs Node ≥ 22.18 and changes the `.d.ts` layout; `@types/node` stays on the 22.x line).
 - Dev: typescript-eslint 8.76.0, globals 17.15.0.
 - `SECURITY.md`: 1.6.2 and earlier have no npm provenance (published manually).
 

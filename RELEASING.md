@@ -17,7 +17,13 @@ to every version published this way.
    (`package.json`/`package-lock.json` via `npm version X.Y.Z --no-git-tag-version`,
    `README.md`, `AGENTS.md`, `llms.txt`, `llms-full.txt`, `demo/index.html`).
 2. Merge to `main` with CI green.
-3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Tag and push **right after the merge**: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+   The merge also redeploys the demo (`deploy-demo.yml`), which loads
+   `https://esm.sh/promptbox@X.Y.Z`; that URL only works once the version is on npm.
+   The release workflow requires the tagged commit to be on `origin/main`, so the
+   version cannot be published before the merge: keep the gap short, and if the demo
+   was deployed before the publish finished, re-run "Deploy Demo to GitHub Pages"
+   (workflow_dispatch) afterwards.
 4. `release.yml` runs two jobs:
    - `build` (read-only, no OIDC token): checks the tag equals `v` + `package.json`
      version and that the tagged commit is on `origin/main`, runs `npm ci`,

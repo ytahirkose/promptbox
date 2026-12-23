@@ -12,8 +12,8 @@ updates:
       # restructures the emitted .d.ts files: needs a coordinated migration.
       - dependency-name: tsup
         update-types: ["version-update:semver-major"]
-      # @types/node tracks the oldest Node line the toolchain supports, so src cannot
-      # use newer Node APIs by accident. Bump the major deliberately.
+      # @types/node is kept on the 22.x line (types only, no security content) so src
+      # does not pick up newer Node APIs by accident. Bump the major deliberately.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
