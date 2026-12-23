@@ -79,8 +79,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Nesting limit for token `meta`/`data` in a stored draft. Deeper JSON would overflow
- * the stack here or in `cloneTokens`, so such a draft is treated as invalid.
+ * Nesting limit for token `meta`/`data` in a draft. Deeper values would overflow the
+ * stack here or in `cloneTokens`, so they are dropped (the token and its text are kept).
  */
 const MAX_DRAFT_VALUE_DEPTH = 100;
 
@@ -102,8 +102,63 @@ function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   return out;
 }
 
-function sanitizeRecord(raw: Record<string, unknown>): Record<string, unknown> {
-  return sanitizeJsonValue(raw) as Record<string, unknown>;
+/** Sanitised copy of a token's `meta`/`data`, or `undefined` when it is nested too deeply. */
+function sanitizeRecord(raw: Record<string, unknown>): Record<string, unknown> | undefined {
+  try {
+    return sanitizeJsonValue(raw) as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof DraftTooDeepError) return undefined;
+    throw error;
+  }
+}
+
+function optionalRecord<K extends "meta" | "data">(
+  key: K,
+  raw: unknown,
+): Partial<Record<K, Record<string, unknown>>> {
+  if (!isPlainRecord(raw)) return {};
+  const clean = sanitizeRecord(raw);
+  return clean ? ({ [key]: clean } as Partial<Record<K, Record<string, unknown>>>) : {};
+}
+
+/**
+ * True when `value` nests deeper than `MAX_DRAFT_VALUE_DEPTH`, counted the way
+ * `cloneTokens` recurses (plain objects and arrays, each object once).
+ */
+function isTooDeep(value: unknown, depth: number, seen: Set<object>): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (seen.has(value)) return false;
+  if (!Array.isArray(value)) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+  }
+  if (depth >= MAX_DRAFT_VALUE_DEPTH) return true;
+  seen.add(value);
+  const children = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  for (const child of children) {
+    if (isTooDeep(child, depth + 1, seen)) return true;
+  }
+  return false;
+}
+
+/**
+ * Drop `meta`/`data` nested more than 100 levels deep from caller-provided tokens
+ * (e.g. a draft object passed to `engine.loadDraft`), keeping the tokens and their text.
+ *
+ * @internal
+ */
+export function limitTokenDataDepth(tokens: readonly PromptToken[]): PromptToken[] {
+  return tokens.map((token) => {
+    if (!token || typeof token !== "object" || token.kind === "text") return token;
+    const record = token as PromptToken & { meta?: unknown; data?: unknown };
+    const dropMeta = isTooDeep(record.meta, 0, new Set());
+    const dropData = isTooDeep(record.data, 0, new Set());
+    if (!dropMeta && !dropData) return token;
+    const copy: Record<string, unknown> = { ...record };
+    if (dropMeta) delete copy.meta;
+    if (dropData) delete copy.data;
+    return copy as unknown as PromptToken;
+  });
 }
 
 function isValidPasteKind(value: unknown): value is PasteKind {
@@ -193,8 +248,8 @@ function sanitizeDeserializedToken(raw: unknown): PromptToken | null {
       trigger: raw.trigger,
       value: raw.value,
       label: raw.label,
-      ...(isPlainRecord(raw.meta) ? { meta: sanitizeRecord(raw.meta) } : {}),
-      ...(isPlainRecord(raw.data) ? { data: sanitizeRecord(raw.data) } : {}),
+      ...optionalRecord("meta", raw.meta),
+      ...optionalRecord("data", raw.data),
     };
   }
 
@@ -222,7 +277,7 @@ function sanitizeDeserializedToken(raw: unknown): PromptToken | null {
       lines,
       chars,
       label: raw.label,
-      ...(isPlainRecord(raw.data) ? { data: sanitizeRecord(raw.data) } : {}),
+      ...optionalRecord("data", raw.data),
     };
   }
 
@@ -268,8 +323,8 @@ function sanitizeDeserializedPasteAttachment(raw: unknown): PasteAttachment | nu
 
 /**
  * Safely parses and validates a serialized version 1 JSON draft string.
- * Returns `null` for empty, corrupt, unsupported-version, or malformed inputs
- * (including token `meta`/`data` nested more than 100 levels deep).
+ * Returns `null` for empty, corrupt, unsupported-version, or malformed inputs.
+ * Token `meta`/`data` nested more than 100 levels deep is dropped (the token is kept).
  */
 export function deserializeDraft(
   raw: string | null | undefined,
@@ -290,16 +345,11 @@ export function deserializeDraft(
   }
 
   const tokens: PromptToken[] = [];
-  try {
-    for (const item of parsed.tokens) {
-      const token = sanitizeDeserializedToken(item);
-      if (token) {
-        tokens.push(token);
-      }
+  for (const item of parsed.tokens) {
+    const token = sanitizeDeserializedToken(item);
+    if (token) {
+      tokens.push(token);
     }
-  } catch (error) {
-    if (error instanceof DraftTooDeepError) return null;
-    throw error;
   }
 
   const pasteAttachments: PasteAttachment[] = [];
