@@ -284,11 +284,11 @@ function isImageAttachment(file: FileAttachment): boolean {
  * must not be copied in full just to look at their first characters.
  */
 function isBlobUrl(raw: string): boolean {
-  return stripSchemeObfuscation(raw.slice(0, 64)).toLowerCase().startsWith("blob:");
+  return stripSchemeObfuscation(raw.trimStart().slice(0, 64)).toLowerCase().startsWith("blob:");
 }
 
 function isHttpUrlPrefix(raw: string): boolean {
-  const lower = stripSchemeObfuscation(raw.slice(0, 64)).toLowerCase();
+  const lower = stripSchemeObfuscation(raw.trimStart().slice(0, 64)).toLowerCase();
   return lower.startsWith("https://") || lower.startsWith("http://");
 }
 
@@ -541,17 +541,25 @@ function resolveInlineText(
   };
 }
 
-// Whitespace plus invisible format characters (soft hyphen, zero-width, LRM/RLM, word joiner, BOM).
-const CLOSING_FILE_TAG_RE = /<([\s\u00ad\u200b-\u200f\u2060\ufeff]*)\/([\s\u00ad\u200b-\u200f\u2060\ufeff]*)(file)/gi;
+// `<` (or fullwidth/small `＜` `﹤`), then `/` (or `／` `⁄` `∕` `⧸`), then `file` (any case,
+// ASCII or fullwidth). Whitespace and default-ignorable code points (zero-width, bidi,
+// soft hyphen, variation selectors, tag characters, fillers, …) are allowed around the
+// slash and inside the word. Every quantified run is bounded by the next literal, so the
+// scan is linear.
+const CLOSING_FILE_TAG_RE =
+  /([<\uFF1C\uFE64])([\s\p{Default_Ignorable_Code_Point}]*)([/\uFF0F\u2044\u2215\u29F8])([\s\p{Default_Ignorable_Code_Point}]*)([f\uFF46]\p{Default_Ignorable_Code_Point}*[i\uFF49]\p{Default_Ignorable_Code_Point}*[l\uFF4C]\p{Default_Ignorable_Code_Point}*[e\uFF45])/giu;
 
 /**
- * Neutralise closing `</file` tags (any case, with optional whitespace such as
- * `</ file`, or invisible format characters such as `<\u200B/file`) inside an
- * inlined body, so file content cannot close the wrapper and fake another attachment. They are rewritten to the visibly escaped `<\/file`.
+ * Neutralise closing `</file` tags inside an inlined body, so file content cannot close
+ * the wrapper and fake another attachment: any case, ASCII or fullwidth `<` `/` `file`,
+ * with whitespace or invisible (default-ignorable) characters around the slash or inside
+ * the word (`< / file`, `<\u200B/file`, `<\u202E/file`, `</fi\u00ADle`, `＜／ｆｉｌｅ`).
+ * HTML entities such as `&lt;/file&gt;` are left alone: the wrapper is plain text, not
+ * markup, so an entity is not a closing tag. They are rewritten to the visibly escaped `<\/file`.
  * The wrapper is framing for the model, not a security boundary.
  */
 function neutralizeFileTags(body: string): string {
-  return body.replace(CLOSING_FILE_TAG_RE, "<$1\\/$2$3");
+  return body.replace(CLOSING_FILE_TAG_RE, "$1$2\\$3$4$5");
 }
 
 function wrapInlineText(inline: { body: string; name: string; mime: string }): string {
@@ -589,9 +597,14 @@ function buildContextSummary(
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
+// RFC 6838 type/subtype tokens (parameters are not shown in placeholders).
+const MIME_TOKEN_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
+
 function formatFilePlaceholder(file: FileAttachment): string {
   const name = cleanLabel(file.name) || "attachment";
-  const mime = getFileMimeType(file);
+  // `type` can be set programmatically: never let it add lines or brackets to the text.
+  const rawMime = getFileMimeType(file);
+  const mime = MIME_TOKEN_RE.test(rawMime) ? rawMime : "application/octet-stream";
   return `[Attached file: ${name} (${mime})]`;
 }
 

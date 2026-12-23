@@ -63,6 +63,8 @@ const MAX_NAME_LENGTH = 512;
 const MAX_URI_LENGTH = 4096;
 const DEFAULT_MAX_LABEL = 80;
 const DEFAULT_MAX_DESCRIPTION = 200;
+/** Arguments kept per MCP prompt; real prompts declare a handful. */
+const MCP_MAX_PROMPT_ARGUMENTS = 64;
 
 /** Bidi controls (LRM/RLM/ALM, embeddings/overrides, isolates). */
 function isBidiControl(code: number): boolean {
@@ -80,6 +82,17 @@ function isZeroWidth(code: number): boolean {
   return (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff;
 }
 
+const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/u;
+
+/**
+ * Invisible characters that can hide text: zero-width characters plus every other
+ * default-ignorable code point (soft hyphen, CGJ, invisible operators, variation
+ * selectors, Hangul fillers, Unicode tag characters U+E0000–E007F, …). `ch` is one code point.
+ */
+function isInvisible(code: number, ch: string): boolean {
+  return isZeroWidth(code) || (code > 0x7f && DEFAULT_IGNORABLE_RE.test(ch));
+}
+
 /** C0/DEL/C1 controls. */
 function isControlCode(code: number): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
@@ -91,8 +104,9 @@ const UNSAFE_URI_SCHEME_RE = /^(?:javascript|vbscript|data):/i;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
- * Normalise untrusted server-provided text for display: strips control and
- * bidi-override characters, collapses whitespace, and caps the length. The
+ * Normalise untrusted server-provided text for display: replaces control and
+ * bidi characters with a space, removes other invisible (default-ignorable)
+ * characters, collapses whitespace, and caps the length. The
  * React components always render labels as text (never HTML).
  */
 function cleanText(value: unknown, max: number): string | undefined {
@@ -103,8 +117,6 @@ function cleanText(value: unknown, max: number): string | undefined {
   const input = value.length > max * 4 + 16 ? value.slice(0, max * 4 + 16) : value;
   for (const ch of input) {
     const code = ch.codePointAt(0)!;
-    // Zero-width characters are removed outright (they are invisible).
-    if (isZeroWidth(code)) continue;
     if (isControlCode(code) || isBidiControl(code) || /\s/.test(ch)) {
       if (!prevSpace && out.length > 0) {
         out += " ";
@@ -112,6 +124,8 @@ function cleanText(value: unknown, max: number): string | undefined {
       }
       continue;
     }
+    // Other invisible characters are removed outright.
+    if (isInvisible(code, ch)) continue;
     out += ch;
     prevSpace = false;
   }
@@ -135,11 +149,14 @@ function lastUriSegment(uri: string): string {
   return segments[segments.length - 1] ?? uri;
 }
 
-/** True when an identifier contains C0/C1 controls, bidi controls or zero-width characters. */
+/**
+ * True when an identifier contains C0/C1 controls, bidi controls or other invisible
+ * (default-ignorable) characters, checked per code point so astral tag characters count.
+ */
 function hasUnsafeChars(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (isControlCode(code) || isBidiControl(code) || isZeroWidth(code)) return true;
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!;
+    if (isControlCode(code) || isBidiControl(code) || isInvisible(code, ch)) return true;
   }
   return false;
 }
@@ -209,7 +226,10 @@ export function mcpPromptsToTriggerItems(
 
     const args: McpPromptArgumentLike[] = [];
     if (Array.isArray(prompt.arguments)) {
-      for (const arg of prompt.arguments) {
+      // Bounded: at most MCP_MAX_PROMPT_ARGUMENTS kept, and at most 4x that many entries inspected.
+      const declared = prompt.arguments.slice(0, MCP_MAX_PROMPT_ARGUMENTS * 4);
+      for (const arg of declared) {
+        if (args.length >= MCP_MAX_PROMPT_ARGUMENTS) break;
         const argName = cleanText(arg?.name, 120);
         if (!argName) continue;
         const description = cleanText(arg.description, maxDesc);
@@ -250,7 +270,7 @@ export function mcpPromptsToTriggerItems(
  * so the server can call `resources/read`. Text is treated as untrusted.
  *
  * URIs must have a scheme and must not contain whitespace, control, bidi or
- * zero-width characters; `javascript:`, `vbscript:` and `data:` URIs are
+ * other invisible (default-ignorable, incl. Unicode tag) characters; `javascript:`, `vbscript:` and `data:` URIs are
  * skipped. The URI is an opaque identifier for display and lookup: do not render
  * it as a link without `sanitizeUrl`.
  */
