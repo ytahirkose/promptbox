@@ -252,12 +252,16 @@ const ANTHROPIC_IMAGE_TYPES = new Set([
   "image/webp",
 ]);
 
+/**
+ * Single-line label for prompt text (placeholders, `<file name>`, titles): C0/DEL/C1
+ * controls and the Unicode line/paragraph separators become one space.
+ */
 function cleanLabel(text: string): string {
   let out = "";
   let prevSpace = false;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
       if (!prevSpace) {
         out += " ";
         prevSpace = true;
@@ -542,17 +546,17 @@ function resolveInlineText(
 }
 
 // `<` (or fullwidth/small `＜` `﹤`), then `/` (or `／` `⁄` `∕` `⧸`), then `file` (any case,
-// ASCII or fullwidth). Whitespace and default-ignorable code points (zero-width, bidi,
-// soft hyphen, variation selectors, tag characters, fillers, …) are allowed around the
-// slash and inside the word. Every quantified run is bounded by the next literal, so the
-// scan is linear.
+// ASCII or fullwidth). Whitespace, C1 controls (U+0080–009F, kept by the text decoder) and
+// default-ignorable code points (zero-width, bidi, soft hyphen, variation selectors, tag
+// characters, fillers, …) are allowed around the slash and inside the word. Every
+// quantified run is bounded by the next literal, so the scan is linear.
 const CLOSING_FILE_TAG_RE =
-  /([<\uFF1C\uFE64])([\s\p{Default_Ignorable_Code_Point}]*)([/\uFF0F\u2044\u2215\u29F8])([\s\p{Default_Ignorable_Code_Point}]*)([f\uFF46]\p{Default_Ignorable_Code_Point}*[i\uFF49]\p{Default_Ignorable_Code_Point}*[l\uFF4C]\p{Default_Ignorable_Code_Point}*[e\uFF45])/giu;
+  /([<\uFF1C\uFE64])([\s\u0080-\u009F\p{Default_Ignorable_Code_Point}]*)([/\uFF0F\u2044\u2215\u29F8])([\s\u0080-\u009F\p{Default_Ignorable_Code_Point}]*)([f\uFF46][\u0080-\u009F\p{Default_Ignorable_Code_Point}]*[i\uFF49][\u0080-\u009F\p{Default_Ignorable_Code_Point}]*[l\uFF4C][\u0080-\u009F\p{Default_Ignorable_Code_Point}]*[e\uFF45])/giu;
 
 /**
  * Neutralise closing `</file` tags inside an inlined body, so file content cannot close
  * the wrapper and fake another attachment: any case, ASCII or fullwidth `<` `/` `file`,
- * with whitespace or invisible (default-ignorable) characters around the slash or inside
+ * with whitespace, C1 controls or invisible (default-ignorable) characters around the slash or inside
  * the word (`< / file`, `<\u200B/file`, `<\u202E/file`, `</fi\u00ADle`, `＜／ｆｉｌｅ`).
  * HTML entities such as `&lt;/file&gt;` are left alone: the wrapper is plain text, not
  * markup, so an entity is not a closing tag. They are rewritten to the visibly escaped `<\/file`.
