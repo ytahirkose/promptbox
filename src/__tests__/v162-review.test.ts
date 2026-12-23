@@ -164,6 +164,17 @@ describe("L2: MCP text rejects or strips default-ignorable and tag characters", 
     expect(item!.label).toBe("Summarize");
     expect(item!.description).toBe("Desc");
   });
+
+  it("keeps ZWJ/ZWNJ and emoji variation selectors in display text, not in names", () => {
+    const [item] = mcpPromptsToTriggerItems([
+      { name: "s", title: "👨\u200D👩\u200D👧 ❤\uFE0F ☺\uFE0E", description: "می\u200Cخواهم" },
+    ]);
+    expect(item!.label).toBe("👨\u200D👩\u200D👧 ❤\uFE0F ☺\uFE0E");
+    expect(item!.description).toBe("می\u200Cخواهم");
+    for (const c of ["\u200C", "\u200D", "\uFE0F"]) {
+      expect(mcpPromptsToTriggerItems([{ name: `a${c}b` }])).toHaveLength(0);
+    }
+  });
 });
 
 describe("N1: placeholder MIME types cannot inject text", () => {

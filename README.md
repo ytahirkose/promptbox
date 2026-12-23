@@ -105,7 +105,7 @@ const triggers = [
 const { prompts, resources } = getMcpReferences(payload); // -> prompts/get, resources/read
 ```
 
-Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control and bidi characters become spaces, other invisible characters (zero-width, soft hyphen, variation selectors, Unicode tag characters and every other default-ignorable code point) are removed, and lengths are capped; names/URIs containing any of them, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
+Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control and bidi characters become spaces, Unicode tag characters and other default-ignorable characters are removed (ZWNJ/ZWJ and U+FE0E/FE0F are kept in titles and descriptions), and lengths are capped; names/URIs containing any default-ignorable character, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
 
 ---
 

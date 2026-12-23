@@ -93,6 +93,9 @@ function isInvisible(code: number, ch: string): boolean {
   return isZeroWidth(code) || (code > 0x7f && DEFAULT_IGNORABLE_RE.test(ch));
 }
 
+/** Joiners and emoji presentation selectors kept in titles/descriptions (never in names/URIs). */
+const KEPT_IN_DISPLAY_TEXT = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f]);
+
 /** C0/DEL/C1 controls. */
 function isControlCode(code: number): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
@@ -124,8 +127,9 @@ function cleanText(value: unknown, max: number): string | undefined {
       }
       continue;
     }
-    // Other invisible characters are removed outright.
-    if (isInvisible(code, ch)) continue;
+    // Other invisible characters are removed outright, except ZWNJ/ZWJ (Persian, Indic
+    // scripts, emoji sequences) and the text/emoji variation selectors in display text.
+    if (isInvisible(code, ch) && !KEPT_IN_DISPLAY_TEXT.has(code)) continue;
     out += ch;
     prevSpace = false;
   }
