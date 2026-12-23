@@ -78,17 +78,26 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function sanitizeJsonValue(value: unknown): unknown {
+/**
+ * Nesting limit for token `meta`/`data` in a stored draft. Deeper JSON would overflow
+ * the stack here or in `cloneTokens`, so such a draft is treated as invalid.
+ */
+const MAX_DRAFT_VALUE_DEPTH = 100;
+
+class DraftTooDeepError extends Error {}
+
+function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== "object") {
     return value;
   }
+  if (depth >= MAX_DRAFT_VALUE_DEPTH) throw new DraftTooDeepError();
   if (Array.isArray(value)) {
-    return value.map(sanitizeJsonValue);
+    return value.map((item) => sanitizeJsonValue(item, depth + 1));
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (UNSAFE_PROTO_KEYS.has(k)) continue;
-    out[k] = sanitizeJsonValue(v);
+    out[k] = sanitizeJsonValue(v, depth + 1);
   }
   return out;
 }
@@ -259,7 +268,8 @@ function sanitizeDeserializedPasteAttachment(raw: unknown): PasteAttachment | nu
 
 /**
  * Safely parses and validates a serialized version 1 JSON draft string.
- * Returns `null` for empty, corrupt, unsupported-version, or malformed inputs.
+ * Returns `null` for empty, corrupt, unsupported-version, or malformed inputs
+ * (including token `meta`/`data` nested more than 100 levels deep).
  */
 export function deserializeDraft(
   raw: string | null | undefined,
@@ -280,11 +290,16 @@ export function deserializeDraft(
   }
 
   const tokens: PromptToken[] = [];
-  for (const item of parsed.tokens) {
-    const token = sanitizeDeserializedToken(item);
-    if (token) {
-      tokens.push(token);
+  try {
+    for (const item of parsed.tokens) {
+      const token = sanitizeDeserializedToken(item);
+      if (token) {
+        tokens.push(token);
+      }
     }
+  } catch (error) {
+    if (error instanceof DraftTooDeepError) return null;
+    throw error;
   }
 
   const pasteAttachments: PasteAttachment[] = [];
