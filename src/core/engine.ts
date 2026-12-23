@@ -775,9 +775,22 @@ export class PromptEngine {
     return { collapsed: false };
   }
 
-  /** Validate and add file or paste attachments to the composer. */
+  /**
+   * Validate and add file or paste attachments to the composer. Rejected items, and
+   * every item while the composer is disabled or read-only, have their `blob:`
+   * previews revoked.
+   */
   addAttachments(items: readonly PromptAttachment[]): void {
-    if (this.options.disabled || this.options.readOnly) return;
+    if (this.options.disabled || this.options.readOnly) {
+      // Refused items are released like rejected ones, so `blob:` previews made by
+      // `createFileAttachments` do not leak; previews already in the composer are kept.
+      for (const item of items) {
+        if (!this.attachments.some((att) => att === item || att.id === item.id)) {
+          revokeAttachmentPreviewUrl(item);
+        }
+      }
+      return;
+    }
     if (items.length === 0) return;
 
     const { accepted, rejected } = validateAttachments(items, this.attachments, {
