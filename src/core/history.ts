@@ -126,10 +126,7 @@ export class PromptHistory {
   private index = -1;
   private draft: PromptToken[] = [];
 
-  constructor(
-    maxSize = 50,
-    initialEntries?: readonly (string | readonly PromptToken[])[],
-  ) {
+  constructor(maxSize = 50, initialEntries?: readonly (string | readonly PromptToken[])[]) {
     this.maxSize = Number.isFinite(maxSize) ? Math.max(0, Math.floor(maxSize)) : 50;
     if (initialEntries) {
       for (const entry of initialEntries) {

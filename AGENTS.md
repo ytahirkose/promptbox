@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.6.5`), a zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core, `~24.7 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.7.0`), a zero-dependency headless AI prompt composer (`~21.6 KB` min+gzip core, `~25.5 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
@@ -37,16 +37,16 @@ Use `promptbox` whenever building an AI chat input, LLM command bar, copilot com
 ```bash
 npm run typecheck   # tsc --noEmit (strict, ES2022 + DOM)
 npm run typecheck:types # type-tests/: documented snippets vs real `ai` / `@ai-sdk/react` types (devDependencies only)
-npm run lint        # eslint src (no-control-regex, consistent-type-imports)
+npm run lint        # biome check (lint, format and import order; `npm run lint:fix` applies fixes)
 npm test            # vitest run (jsdom)
-npm run build       # tsup (ESM + CJS + .d.ts + .d.cts + "use client" banner)
-npm run smoke       # dist smoke test (ESM + CJS + SSR); CI also runs it on Node 18
-npm run size        # raw + gzip bytes for dist/index.js and dist/react.js
+npm run build       # tsdown (ESM + CJS + .d.ts + .d.cts + "use client" banner)
+npm run smoke       # dist smoke test (ESM + CJS + SSR); CI also runs it on Node 18 and 20
+npm run size        # raw + gzip bytes per entry point, shared chunk included
 ```
 
 Invariants:
 - Zero runtime dependencies (`dependencies` stays empty; `ai` / `@ai-sdk/react` are type-test devDependencies and must never be imported from `src/`).
-- `engines.node >=18`: Node 18 is covered by the dist smoke job, Node 20/22/24/26 by the full suite (Node 18 and 20 are end-of-life upstream but stay in the declared range until a major release).
+- `engines.node >=18`: Node 18 and 20 are covered by the dist smoke job, Node 22/24/26 by the full suite; the dev toolchain itself needs Node 22+ (Node 18 and 20 are end-of-life upstream but stay in the declared range until a major release).
 - Releases: push a `vX.Y.Z` tag matching `package.json`; `.github/workflows/release.yml` publishes with npm trusted publishing (OIDC, provenance, no `NPM_TOKEN`). See `RELEASING.md`.
 - Public `.d.ts` / `.d.cts` MUST stay free of Node-only types (`Buffer`, `BufferEncoding`, `NodeJS.Timeout`).
 - `"use client";` MUST be at byte 0 of `dist/react.js` and `dist/react.cjs`.
@@ -100,6 +100,7 @@ const { sendMessage, status, stop } = useChat();
 - `src/core/draft.ts` — `serializeDraft`, `deserializeDraft` (recursive proto-key sanitization), `createStorageDraftAdapter`.
 - `src/core/dictation.ts` — `DictationAdapter`, `isWebSpeechSupported`, `createWebSpeechDictation`.
 - `src/core/serializers.ts` — `toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `uploadAttachments` (bounded text-data-URL decoding for `textAttachments: "inline"`).
+- `src/core/unicode.ts` — Shared character classes (bidi, control, invisible) for untrusted text: MCP metadata and attachment names.
 - `src/core/mcp.ts` — `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences` (structural MCP types, untrusted-text sanitising).
 - `src/core/engine.ts` — `PromptEngine` / `createPromptEngine` (`useSyncExternalStore`-compatible, streaming guard, `stop()`, `recallPreviousPrompt()`, `recallNextPrompt()`, `getSentHistory()`, async submit guard/rollback).
 - `src/react/usePromptBox.ts` — React hook (returns render-time `options`) with `<StrictMode>` safety, stable ref merging, atomic horizontal nav, `Escape` stop, token inspection, IME guards, and ARIA props.

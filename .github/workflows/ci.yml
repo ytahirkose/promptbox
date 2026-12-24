@@ -20,9 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22 and 24 are maintenance LTS, 26 is active LTS (Dec 2026). 20 is EOL but
-        # still inside engines.node, so it keeps running the full suite.
-        node-version: [20, 22, 24, 26]
+        # The dev toolchain (vitest 5, tsdown, jsdom 30) needs Node 22+. Node 18 and 20 are
+        # still inside engines.node: `dist-smoke` below covers them.
+        node-version: [22, 24, 26]
 
     steps:
       - name: Checkout
@@ -75,7 +75,7 @@ jobs:
       - name: Verify registry signatures
         run: npm audit signatures
 
-      - name: Upload dist for Node 18 smoke
+      - name: Upload dist for the Node 18/20 smoke
         if: matrix.node-version == 22
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -83,22 +83,26 @@ jobs:
           path: dist
           retention-days: 1
 
-  # `engines.node` is >=18. The dev toolchain (vitest 4) needs Node 20+, so Node 18
-  # runs the dist smoke test against the build produced above.
-  node18-smoke:
+  # `engines.node` is >=18, but the dev toolchain needs Node 22+, so Node 18 and 20
+  # run the dist smoke test against the build produced above.
+  dist-smoke:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [18, 20]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Node.js 18
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 18
+          node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies (no scripts)
@@ -110,5 +114,5 @@ jobs:
           name: dist
           path: dist
 
-      - name: Dist smoke on Node 18
+      - name: Dist smoke on Node ${{ matrix.node-version }}
         run: npm run smoke

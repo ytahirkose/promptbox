@@ -40,7 +40,7 @@ but should not be needed once trusted publishing is configured.
 
 ## Supported Node.js versions
 
-`engines.node` is `>=18`. CI runs the full suite on Node 20, 22, 24 and 26 and a dist
-smoke test on Node 18. Node 18 and 20 are end-of-life upstream; they stay in the
+`engines.node` is `>=18`. CI runs the full suite on Node 22, 24 and 26 (the dev
+toolchain needs Node 22+) and a dist smoke test on Node 18 and 20. Node 18 and 20 are end-of-life upstream; they stay in the
 declared range (narrowing `engines` would be a breaking change) and will be dropped
 in the next major release.

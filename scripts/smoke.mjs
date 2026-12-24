@@ -10,7 +10,10 @@ const esmReact = await import("promptbox/react");
 const cjs = require("promptbox");
 const cjsReact = require("promptbox/react");
 
-for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
+for (const [name, mod] of [
+  ["esm", esm],
+  ["cjs", cjs],
+]) {
   for (const key of [
     "createPromptEngine",
     "toVercelAIUIMessage",
@@ -29,7 +32,10 @@ for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
     assert.equal(typeof mod[key], "function", `${name}: missing ${key}`);
   }
 }
-for (const [name, mod] of [["esm", esmReact], ["cjs", cjsReact]]) {
+for (const [name, mod] of [
+  ["esm", esmReact],
+  ["cjs", cjsReact],
+]) {
   assert.equal(typeof mod.PromptBox, "object", `${name}: PromptBox`);
   assert.equal(typeof mod.usePromptBox, "function", `${name}: usePromptBox`);
   assert.equal(typeof mod.PromptBox.SubmitButton, "object", `${name}: SubmitButton`);

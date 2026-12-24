@@ -54,16 +54,12 @@ function hasSqlSelectFrom(text: string): boolean {
 }
 
 /** Type guard checking if a `PromptAttachment` is a collapsed `PasteAttachment`. */
-export function isPasteAttachment(
-  attachment: PromptAttachment,
-): attachment is PasteAttachment {
+export function isPasteAttachment(attachment: PromptAttachment): attachment is PasteAttachment {
   return attachment.kind === "paste";
 }
 
 /** Type guard checking if a `PromptAttachment` is a `FileAttachment`. */
-export function isFileAttachment(
-  attachment: PromptAttachment,
-): attachment is FileAttachment {
+export function isFileAttachment(attachment: PromptAttachment): attachment is FileAttachment {
   return attachment.kind !== "paste";
 }
 
@@ -71,8 +67,7 @@ export function isFileAttachment(
 export function revokeAttachmentPreviewUrl(attachment: PromptAttachment): void {
   if (
     isFileAttachment(attachment) &&
-    attachment.previewUrl &&
-    attachment.previewUrl.startsWith("blob:") &&
+    attachment.previewUrl?.startsWith("blob:") &&
     typeof URL !== "undefined" &&
     typeof URL.revokeObjectURL === "function"
   ) {
@@ -139,10 +134,7 @@ export function classifyPasteKind(text: string): PasteKind {
  * Analyze pasted plain text and collapse large payloads into a structured
  * `PasteToken` / `PasteAttachment` (`JSON`, `Code`, `Log`, or `Pasted text`) when thresholds are met.
  */
-export function analyzePaste(
-  rawText: string,
-  options?: AnalyzePasteOptions,
-): AnalyzePasteResult {
+export function analyzePaste(rawText: string, options?: AnalyzePasteOptions): AnalyzePasteResult {
   const text = normalizePastedText(rawText);
   const enabled = options?.collapsePaste ?? true;
   if (!enabled || text.length === 0) {
@@ -257,9 +249,7 @@ export function inferMimeTypeFromName(name: string | null | undefined): string |
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return undefined;
   const ext = name.slice(dot + 1).toLowerCase();
-  return Object.prototype.hasOwnProperty.call(EXTENSION_MIME_TYPES, ext)
-    ? EXTENSION_MIME_TYPES[ext]
-    : undefined;
+  return Object.hasOwn(EXTENSION_MIME_TYPES, ext) ? EXTENSION_MIME_TYPES[ext] : undefined;
 }
 
 /** Options for `createFileAttachments` / `extractFilesFromClipboard`. */
@@ -287,17 +277,12 @@ export function createFileAttachments(
   options: CreateFileAttachmentsOptions = {},
 ): FileAttachment[] {
   if (!files) return [];
-  const list = Array.from(files as ArrayLike<File>).filter(
-    (file): file is File => Boolean(file),
-  );
-  const canCreateUrl =
-    typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
+  const list = Array.from(files as ArrayLike<File>).filter((file): file is File => Boolean(file));
+  const canCreateUrl = typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
 
   return list.map((file) => {
     const inferred =
-      !file.type && options.inferMimeType !== false
-        ? inferMimeTypeFromName(file.name)
-        : undefined;
+      !file.type && options.inferMimeType !== false ? inferMimeTypeFromName(file.name) : undefined;
     const type = file.type || inferred || "application/octet-stream";
     return {
       id: createId("att"),
@@ -306,16 +291,12 @@ export function createFileAttachments(
       type,
       size: file.size,
       file,
-      previewUrl:
-        canCreateUrl && type.startsWith("image/")
-          ? URL.createObjectURL(file)
-          : undefined,
+      previewUrl: canCreateUrl && type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
     };
   });
 }
 
-const IMAGE_FILENAME_RE =
-  /^[\w.-]+\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+const IMAGE_FILENAME_RE = /^[\w.-]+\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
 
 /**
  * Detect whether `text/plain` in a clipboard paste is just a synthetic filename
@@ -361,8 +342,7 @@ export function matchesAccept(
   accept?: string | readonly string[],
 ): boolean {
   if (!accept) return true;
-  const rawTokens: readonly string[] =
-    typeof accept === "string" ? accept.split(",") : accept;
+  const rawTokens: readonly string[] = typeof accept === "string" ? accept.split(",") : accept;
   const patterns = rawTokens.map((t) => t.trim().toLowerCase()).filter(Boolean);
   if (patterns.length === 0) return true;
 

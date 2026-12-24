@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.6.5** — zero-dependency headless AI prompt composer (`~20.2 KB` min+gzip core / `~24.7 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Complete guide for **`promptbox` v1.7.0** — zero-dependency headless AI prompt composer (`~21.6 KB` min+gzip core / `~25.5 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.6.5** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~20.2 KB core / ~24.7 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~21.6 KB core / ~25.5 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -205,7 +205,7 @@ If a keyboard layout or IME never fires `compositionend` (dead keys, some Androi
 | `Shift + Enter` | Insert newline (with `submitMode="mod-enter"`, plain `Enter` also inserts a newline; with `newlineOnTouchEnter`, plain `Enter` inserts a newline on touch / coarse-pointer devices) |
 | `Tab` | Select active popover item when trigger menu is open |
 | `Escape` | Dismiss trigger popover / token preview; otherwise call `onStop` while streaming |
-| `ArrowUp` / `ArrowDown` | Navigate popover items (when open) or submitted prompt history (at top/bottom line, preserving chips & draft) |
+| `ArrowUp` / `ArrowDown` | Navigate popover items (when open) or submitted prompt history (from the first/last visual row, preserving chips & draft) |
 | `ArrowLeft` / `ArrowRight` | Snap cleanly outside atomic `@mention` / `/command` / `paste` chip boundaries |
 | `Backspace` / `Delete` | Delete entire atomic chip in one keystroke when adjacent |
 | `Cmd/Ctrl + Z` | Undo (restores deleted atomic chips and collapsed pastes) |

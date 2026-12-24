@@ -81,8 +81,15 @@ export function getCaretCoordinates(
   mirror.textContent = value.slice(0, clampedOffset);
 
   const marker = doc.createElement("span");
-  marker.textContent = value.slice(clampedOffset, clampedOffset + 1) || "\u200b";
+  const markerLength = (value.codePointAt(clampedOffset) ?? 0) > 0xffff ? 2 : 1;
+  marker.textContent = value.slice(clampedOffset, clampedOffset + markerLength) || "\u200b";
   mirror.appendChild(marker);
+  // Render the rest of the current word too, so it wraps in the mirror like in the textarea.
+  const markerEnd = clampedOffset + markerLength;
+  const wordRest = /^\S*/.exec(value.slice(markerEnd, markerEnd + 1024))?.[0];
+  if (wordRest && /\S/.test(marker.textContent)) {
+    mirror.appendChild(doc.createTextNode(wordRest));
+  }
 
   let top = 0;
   let left = 0;

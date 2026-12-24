@@ -1,5 +1,6 @@
 import type { PromptSubmitPayload, PromptToken, TriggerItem } from "../types.js";
 import { normalizeLimit } from "./limits.js";
+import { isBidiControl, isControlCode, isInvisible, KEPT_IN_DISPLAY_TEXT } from "./unicode.js";
 
 /**
  * Structural shape of an MCP prompt (`prompts/list` result item). No dependency on
@@ -66,41 +67,6 @@ const DEFAULT_MAX_DESCRIPTION = 200;
 /** Arguments kept per MCP prompt; real prompts declare a handful. */
 const MCP_MAX_PROMPT_ARGUMENTS = 64;
 
-/** Bidi controls (LRM/RLM/ALM, embeddings/overrides, isolates). */
-function isBidiControl(code: number): boolean {
-  return (
-    code === 0x061c ||
-    code === 0x200e ||
-    code === 0x200f ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2066 && code <= 0x2069)
-  );
-}
-
-/** Zero-width characters that can hide text (ZWSP, ZWNJ, ZWJ, WJ, BOM). */
-function isZeroWidth(code: number): boolean {
-  return (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff;
-}
-
-const DEFAULT_IGNORABLE_RE = /\p{Default_Ignorable_Code_Point}/u;
-
-/**
- * Invisible characters that can hide text: zero-width characters plus every other
- * default-ignorable code point (soft hyphen, CGJ, invisible operators, variation
- * selectors, Hangul fillers, Unicode tag characters U+E0000–E007F, …). `ch` is one code point.
- */
-function isInvisible(code: number, ch: string): boolean {
-  return isZeroWidth(code) || (code > 0x7f && DEFAULT_IGNORABLE_RE.test(ch));
-}
-
-/** Joiners and emoji presentation selectors kept in titles/descriptions (never in names/URIs). */
-const KEPT_IN_DISPLAY_TEXT = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f]);
-
-/** C0/DEL/C1 controls. */
-function isControlCode(code: number): boolean {
-  return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
-}
-
 /** Schemes that are never valid MCP resource identifiers and are dangerous as links. */
 const UNSAFE_URI_SCHEME_RE = /^(?:javascript|vbscript|data):/i;
 /** RFC 3986 scheme prefix (`file:`, `https:`, `postgres:`, custom server schemes, …). */
@@ -141,7 +107,11 @@ function cleanText(value: unknown, max: number): string | undefined {
 
 function unwrapList<T>(input: unknown, key: string): T[] {
   if (Array.isArray(input)) return input as T[];
-  if (input && typeof input === "object" && Array.isArray((input as Record<string, unknown>)[key])) {
+  if (
+    input &&
+    typeof input === "object" &&
+    Array.isArray((input as Record<string, unknown>)[key])
+  ) {
     return (input as Record<string, T[]>)[key]!;
   }
   return [];
@@ -279,7 +249,11 @@ export function mcpPromptsToTriggerItems(
  * it as a link without `sanitizeUrl`.
  */
 export function mcpResourcesToTriggerItems(
-  resources: readonly McpResourceLike[] | { resources?: readonly McpResourceLike[] } | null | undefined,
+  resources:
+    | readonly McpResourceLike[]
+    | { resources?: readonly McpResourceLike[] }
+    | null
+    | undefined,
   options: McpTriggerItemOptions = {},
 ): TriggerItem[] {
   const list = unwrapList<McpResourceLike>(resources, "resources");
@@ -381,7 +355,9 @@ export function getMcpReferences(
     const ref = readMcpData(token);
     if (!ref) continue;
     const key =
-      ref.type === "prompt" ? dedupKey("p", ref.server, ref.name) : dedupKey("r", ref.server, ref.uri);
+      ref.type === "prompt"
+        ? dedupKey("p", ref.server, ref.name)
+        : dedupKey("r", ref.server, ref.uri);
     if (seen.has(key)) continue;
     seen.add(key);
     if (ref.type === "prompt") result.prompts.push(ref);

@@ -295,18 +295,13 @@ function sanitizeDeserializedPasteAttachment(raw: unknown): PasteAttachment | nu
   ) {
     return null;
   }
-  const id =
-    typeof raw.id === "string" && raw.id.length > 0 ? raw.id : createId("pst");
+  const id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : createId("pst");
   const lineCount =
-    typeof raw.lineCount === "number" &&
-    Number.isFinite(raw.lineCount) &&
-    raw.lineCount >= 1
+    typeof raw.lineCount === "number" && Number.isFinite(raw.lineCount) && raw.lineCount >= 1
       ? Math.floor(raw.lineCount)
       : countLines(raw.content);
   const charCount =
-    typeof raw.charCount === "number" &&
-    Number.isFinite(raw.charCount) &&
-    raw.charCount >= 0
+    typeof raw.charCount === "number" && Number.isFinite(raw.charCount) && raw.charCount >= 0
       ? Math.floor(raw.charCount)
       : raw.content.length;
 
@@ -326,9 +321,7 @@ function sanitizeDeserializedPasteAttachment(raw: unknown): PasteAttachment | nu
  * Returns `null` for empty, corrupt, unsupported-version, or malformed inputs.
  * Token `meta`/`data` nested more than 100 levels deep is dropped (the token is kept).
  */
-export function deserializeDraft(
-  raw: string | null | undefined,
-): SerializedPromptDraft | null {
+export function deserializeDraft(raw: string | null | undefined): SerializedPromptDraft | null {
   if (typeof raw !== "string" || raw.trim().length === 0) {
     return null;
   }

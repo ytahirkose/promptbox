@@ -75,7 +75,8 @@ export function sanitizeUrl(
   if (lower.startsWith("blob:")) {
     // The scheme must be literal: `b lob:x` is not a blob URL (browsers parse it as a
     // relative path), and the decision must not depend on how much padding precedes it.
-    if (!options.allowBlob || hasControl || trimmed.slice(0, 5).toLowerCase() !== "blob:") return null;
+    if (!options.allowBlob || hasControl || trimmed.slice(0, 5).toLowerCase() !== "blob:")
+      return null;
     const inner = stripSchemeObfuscation(trimmed.slice(5)).toLowerCase();
     if (inner.length === 0) return null;
     if (/^(?:https?:\/\/|null\/)/.test(inner)) {
@@ -110,9 +111,7 @@ export function sanitizeUrl(
  * Parse a validated base64 `data:` URI into its lowercase MIME type and payload.
  * Returns `null` for non-base64 or invalid inputs.
  */
-export function parseBase64DataUrl(
-  dataUrl: string,
-): { mimeType: string; data: string } | null {
+export function parseBase64DataUrl(dataUrl: string): { mimeType: string; data: string } | null {
   if (typeof dataUrl !== "string" || dataUrl.slice(0, 5).toLowerCase() !== "data:") {
     return null;
   }

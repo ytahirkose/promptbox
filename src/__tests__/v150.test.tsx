@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FileAttachment, MentionToken, PromptSubmitPayload, TriggerConfig } from "../index.js";
 import {
-  UndoStack,
   createFileAttachments,
   createPromptEngine,
   readAttachmentsAsDataUrls,
@@ -11,18 +11,9 @@ import {
   toAnthropicContentBlocks,
   toVercelAIMessage,
   toVercelAIUIMessage,
+  UndoStack,
 } from "../index.js";
-import type {
-  FileAttachment,
-  MentionToken,
-  PromptSubmitPayload,
-  TriggerConfig,
-} from "../index.js";
-import {
-  PromptBox,
-  PromptBoxAttachButton,
-  PromptBoxSubmitButton,
-} from "../react/index.js";
+import { PromptBox, PromptBoxAttachButton, PromptBoxSubmitButton } from "../react/index.js";
 
 afterEach(() => {
   cleanup();
@@ -101,13 +92,32 @@ describe("security & correctness fixes (v1.5.0)", () => {
   it("toVercelAIMessage emits AI SDK 5+ `mediaType` (and legacy `mimeType`) on image and file parts", () => {
     const message = toVercelAIMessage(
       makePayload([
-        { id: "a", kind: "file", name: "a.png", type: "image/png", size: 3, dataUrl: "data:image/png;base64,QUJD" },
-        { id: "b", kind: "file", name: "b.pdf", type: "application/pdf", size: 3, meta: { url: "https://cdn.example.com/b.pdf" } },
+        {
+          id: "a",
+          kind: "file",
+          name: "a.png",
+          type: "image/png",
+          size: 3,
+          dataUrl: "data:image/png;base64,QUJD",
+        },
+        {
+          id: "b",
+          kind: "file",
+          name: "b.pdf",
+          type: "application/pdf",
+          size: 3,
+          meta: { url: "https://cdn.example.com/b.pdf" },
+        },
       ]),
     );
     expect(message.content).toEqual([
       { type: "text", text: "Describe this" },
-      { type: "image", image: "data:image/png;base64,QUJD", mediaType: "image/png", mimeType: "image/png" },
+      {
+        type: "image",
+        image: "data:image/png;base64,QUJD",
+        mediaType: "image/png",
+        mimeType: "image/png",
+      },
       {
         type: "file",
         data: "https://cdn.example.com/b.pdf",
@@ -134,7 +144,14 @@ describe("file attachments: createFileAttachments / addFiles (v1.5.0)", () => {
     const txt = new File(["hello"], "notes.txt", { type: "" });
     const atts = createFileAttachments([png, txt]);
     expect(atts).toHaveLength(2);
-    expect(atts[0]).toMatchObject({ kind: "file", name: "shot.png", type: "image/png", size: 3, file: png, previewUrl: "blob:preview-1" });
+    expect(atts[0]).toMatchObject({
+      kind: "file",
+      name: "shot.png",
+      type: "image/png",
+      size: 3,
+      file: png,
+      previewUrl: "blob:preview-1",
+    });
     // v1.6.0: an empty File.type is inferred from the extension (opt out with inferMimeType: false).
     expect(atts[1]).toMatchObject({ name: "notes.txt", type: "text/plain", previewUrl: undefined });
     expect(createFileAttachments([txt], { inferMimeType: false })[0]).toMatchObject({
@@ -145,15 +162,25 @@ describe("file attachments: createFileAttachments / addFiles (v1.5.0)", () => {
   it("engine.addFiles validates against accept / maxFiles and reports rejections", () => {
     const onFileRejected = vi.fn();
     const onFilesAdded = vi.fn();
-    const engine = createPromptEngine({ accept: "image/*", maxFiles: 1, onFileRejected, onFilesAdded });
+    const engine = createPromptEngine({
+      accept: "image/*",
+      maxFiles: 1,
+      onFileRejected,
+      onFilesAdded,
+    });
     engine.addFiles([
       new File(["a"], "a.png", { type: "image/png" }),
       new File(["b"], "b.pdf", { type: "application/pdf" }),
       new File(["c"], "c.png", { type: "image/png" }),
     ]);
-    expect(engine.getSnapshot().attachments.map((a) => (a as FileAttachment).name)).toEqual(["a.png"]);
+    expect(engine.getSnapshot().attachments.map((a) => (a as FileAttachment).name)).toEqual([
+      "a.png",
+    ]);
     expect(onFilesAdded).toHaveBeenCalledTimes(1);
-    expect(onFileRejected.mock.calls[0]![0].map((r: { reason: string }) => r.reason)).toEqual(["accept", "maxFiles"]);
+    expect(onFileRejected.mock.calls[0]![0].map((r: { reason: string }) => r.reason)).toEqual([
+      "accept",
+      "maxFiles",
+    ]);
 
     const ro = createPromptEngine({ readOnly: true });
     ro.addFiles([new File(["a"], "a.png", { type: "image/png" })]);
@@ -187,9 +214,10 @@ describe("state.canSubmit (v1.5.0)", () => {
 
     let resolve!: () => void;
     const pending = createPromptEngine({
-      onSubmit: () => new Promise<void>((r) => {
-        resolve = r;
-      }),
+      onSubmit: () =>
+        new Promise<void>((r) => {
+          resolve = r;
+        }),
     });
     pending.setText("go", 2);
     pending.submit();
@@ -242,7 +270,9 @@ describe("submitMode (v1.5.0)", () => {
     const b = setup({ submitOnEnter: false });
     fireEvent.keyDown(b.input, { key: "Enter" });
     expect(b.onSubmit).not.toHaveBeenCalled();
-    expect(createPromptEngine({ submitOnEnter: false, submitMode: "mod-enter" }).getSubmitMode()).toBe("mod-enter");
+    expect(
+      createPromptEngine({ submitOnEnter: false, submitMode: "mod-enter" }).getSubmitMode(),
+    ).toBe("mod-enter");
   });
 });
 
@@ -342,7 +372,13 @@ describe("<PromptBox.SubmitButton /> and <PromptBox.AttachButton /> (v1.5.0)", (
   it("Popover renders custom loadingContent for async providers", async () => {
     let resolveItems!: (v: { id: string; label: string; value: string }[]) => void;
     const triggers: TriggerConfig[] = [
-      { char: "@", items: () => new Promise((r) => { resolveItems = r; }) },
+      {
+        char: "@",
+        items: () =>
+          new Promise((r) => {
+            resolveItems = r;
+          }),
+      },
     ];
     render(
       <PromptBox triggers={triggers}>
@@ -364,20 +400,35 @@ describe("AI SDK UI messages & inline attachment data (v1.5.0)", () => {
   it("readFileAsDataUrl encodes bytes with the given or blob MIME type", async () => {
     const url = await readFileAsDataUrl(new Blob(["ABC"], { type: "text/plain" }));
     expect(url).toBe("data:text/plain;base64,QUJD");
-    expect(await readFileAsDataUrl(new Blob(["ABC"]), "image/png")).toBe("data:image/png;base64,QUJD");
+    expect(await readFileAsDataUrl(new Blob(["ABC"]), "image/png")).toBe(
+      "data:image/png;base64,QUJD",
+    );
   });
 
   it("readAttachmentsAsDataUrls inlines supported files without mutating the payload", async () => {
     const png: FileAttachment = {
-      id: "a", kind: "file", name: "a.png", type: "image/png", size: 3,
-      file: new File(["ABC"], "a.png", { type: "image/png" }), previewUrl: "blob:local-1",
+      id: "a",
+      kind: "file",
+      name: "a.png",
+      type: "image/png",
+      size: 3,
+      file: new File(["ABC"], "a.png", { type: "image/png" }),
+      previewUrl: "blob:local-1",
     };
     const zip: FileAttachment = {
-      id: "z", kind: "file", name: "z.zip", type: "application/zip", size: 3,
+      id: "z",
+      kind: "file",
+      name: "z.zip",
+      type: "application/zip",
+      size: 3,
       file: new File(["ABC"], "z.zip", { type: "application/zip" }),
     };
     const big: FileAttachment = {
-      id: "b", kind: "file", name: "big.pdf", type: "application/pdf", size: 10,
+      id: "b",
+      kind: "file",
+      name: "big.pdf",
+      type: "application/pdf",
+      size: 10,
       file: new File(["0123456789"], "big.pdf", { type: "application/pdf" }),
     };
     const payload = makePayload([png, zip, big]);
@@ -388,22 +439,39 @@ describe("AI SDK UI messages & inline attachment data (v1.5.0)", () => {
     expect(out.attachments[1]).toBe(zip);
     expect(out.attachments[2]).toBe(big);
 
-    const custom = await readAttachmentsAsDataUrls(payload, { filter: (f) => f.name.endsWith(".zip") });
-    expect((custom.attachments[1] as FileAttachment).dataUrl).toBe("data:application/zip;base64,QUJD");
+    const custom = await readAttachmentsAsDataUrls(payload, {
+      filter: (f) => f.name.endsWith(".zip"),
+    });
+    expect((custom.attachments[1] as FileAttachment).dataUrl).toBe(
+      "data:application/zip;base64,QUJD",
+    );
     expect(custom.attachments[0]).toBe(png);
   });
 
   it("toVercelAIUIMessage builds useChat().sendMessage-ready parts, preferring inlined data over blob previews", async () => {
     const png: FileAttachment = {
-      id: "a", kind: "file", name: "a.png", type: "image/png", size: 3,
-      file: new File(["ABC"], "a.png", { type: "image/png" }), previewUrl: "blob:local-1",
+      id: "a",
+      kind: "file",
+      name: "a.png",
+      type: "image/png",
+      size: 3,
+      file: new File(["ABC"], "a.png", { type: "image/png" }),
+      previewUrl: "blob:local-1",
     };
     const remote: FileAttachment = {
-      id: "r", kind: "file", name: "spec.pdf", type: "application/pdf", size: 1,
+      id: "r",
+      kind: "file",
+      name: "spec.pdf",
+      type: "application/pdf",
+      size: 1,
       meta: { url: "https://cdn.example.com/spec.pdf" },
     };
     const evil: FileAttachment = {
-      id: "e", kind: "file", name: "x.html", type: "text/html", size: 1,
+      id: "e",
+      kind: "file",
+      name: "x.html",
+      type: "text/html",
+      size: 1,
       meta: { url: "javascript:alert(1)" },
     };
 
@@ -419,8 +487,18 @@ describe("AI SDK UI messages & inline attachment data (v1.5.0)", () => {
       role: "user",
       parts: [
         { type: "text", text: "Describe this" },
-        { type: "file", mediaType: "image/png", filename: "a.png", url: "data:image/png;base64,QUJD" },
-        { type: "file", mediaType: "application/pdf", filename: "spec.pdf", url: "https://cdn.example.com/spec.pdf" },
+        {
+          type: "file",
+          mediaType: "image/png",
+          filename: "a.png",
+          url: "data:image/png;base64,QUJD",
+        },
+        {
+          type: "file",
+          mediaType: "application/pdf",
+          filename: "spec.pdf",
+          url: "https://cdn.example.com/spec.pdf",
+        },
         { type: "text", text: "[Attachment omitted: x.html]" },
       ],
     });

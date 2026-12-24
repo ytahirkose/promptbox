@@ -1,17 +1,24 @@
-import { Activity, StrictMode, createRef, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Activity, createRef, StrictMode, useState } from "react";
 import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  AtomicToken,
+  CommandToken,
+  DraftAdapter,
+  DraftStorageLike,
+  MentionToken,
+  PasteToken,
+  PromptSubmitFailure,
+  PromptSubmitPayload,
+  RejectedFile,
+  SerializedPromptDraft,
+  TokenEstimate,
+  TokenEstimateOptions,
+  TriggerConfig,
+  TriggerItem,
+} from "../index.js";
 import {
-  PromptHistory,
-  UndoStack,
   analyzePaste,
   countLines,
   createPromptEngine,
@@ -31,6 +38,7 @@ import {
   getDisplayText,
   insertText,
   insertToken,
+  PromptHistory,
   reconcileSerializedChange,
   reconcileTextChange,
   removeToken,
@@ -38,22 +46,7 @@ import {
   serializeTokens,
   shouldSkipSyntheticFilenamePaste,
   snapOffsetOutsideAtomicToken,
-} from "../index.js";
-import type {
-  AtomicToken,
-  CommandToken,
-  DraftAdapter,
-  DraftStorageLike,
-  MentionToken,
-  PasteToken,
-  PromptSubmitFailure,
-  PromptSubmitPayload,
-  RejectedFile,
-  SerializedPromptDraft,
-  TokenEstimate,
-  TokenEstimateOptions,
-  TriggerConfig,
-  TriggerItem,
+  UndoStack,
 } from "../index.js";
 import { PromptBox, PromptBoxTokenPreview, usePromptBox } from "../react/index.js";
 
@@ -247,9 +240,7 @@ describe("core/tokens", () => {
 
     // Edit text before the chip
     const edited = reconcileTextChange(s3.tokens, "Please fix @app.ts bug", 10);
-    expect(edited.tokens.some((t) => t.kind === "mention" && t.id === "m1")).toBe(
-      true,
-    );
+    expect(edited.tokens.some((t) => t.kind === "mention" && t.id === "m1")).toBe(true);
     expect(serializeTokens(edited.tokens)).toBe("Please fix @src/app.ts bug");
 
     // P0-4 regression: typing "@" at offset 0 before "@app.ts" ("@@app.ts", caret=1)
@@ -267,9 +258,7 @@ describe("core/tokens", () => {
 describe("core/triggers", () => {
   it("never triggers on inline emails or URLs, but triggers after whitespace or start", () => {
     expect(detectActiveTrigger("user@example.com", DEFAULT_TRIGGERS)).toBeNull();
-    expect(
-      detectActiveTrigger("visit https://example.com/docs", DEFAULT_TRIGGERS),
-    ).toBeNull();
+    expect(detectActiveTrigger("visit https://example.com/docs", DEFAULT_TRIGGERS)).toBeNull();
 
     const startMention = detectActiveTrigger("@app", DEFAULT_TRIGGERS);
     expect(startMention?.char).toBe("@");
@@ -281,10 +270,7 @@ describe("core/triggers", () => {
     expect(inlineCmd?.query).toBe("rev");
     expect(inlineCmd?.startOffset).toBe(7);
 
-    const afterEmail = detectActiveTrigger(
-      "user@example.com @auth",
-      DEFAULT_TRIGGERS,
-    );
+    const afterEmail = detectActiveTrigger("user@example.com @auth", DEFAULT_TRIGGERS);
     expect(afterEmail?.char).toBe("@");
     expect(afterEmail?.query).toBe("auth");
   });
@@ -337,8 +323,7 @@ describe("core/paste & attachments", () => {
 
     const bigLog = Array.from(
       { length: 14 },
-      (_, i) =>
-        `2026-12-04T10:00:${String(i).padStart(2, "0")}Z [ERROR] Request failed`,
+      (_, i) => `2026-12-04T10:00:${String(i).padStart(2, "0")}Z [ERROR] Request failed`,
     ).join("\n");
     const logRes = analyzePaste(bigLog);
     expect(logRes.shouldCollapse).toBe(true);
@@ -460,11 +445,7 @@ describe("core/paste & attachments", () => {
     expect(onFilesAdded).toHaveBeenCalledTimes(1);
     expect(onFileRejected).toHaveBeenCalledTimes(1);
     const rejected = onFileRejected.mock.calls[0]![0];
-    expect(rejected.map((r) => r.reason)).toEqual([
-      "accept",
-      "maxFileSize",
-      "maxFiles",
-    ]);
+    expect(rejected.map((r) => r.reason)).toEqual(["accept", "maxFileSize", "maxFiles"]);
     // Rejected blob URLs were cleaned up
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:huge");
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:extra");
@@ -529,12 +510,24 @@ describe("core/history & engine", () => {
     engine.paste("draft1\ndraft2\ndraft3");
 
     expect(engine.historyUp()).toBe(true);
-    expect(engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "src/app.ts")).toBe(true);
-    expect(engine.getSnapshot().tokens.some((t) => t.kind === "paste" && t.text === "line1\nline2\nline3")).toBe(true);
+    expect(
+      engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "src/app.ts"),
+    ).toBe(true);
+    expect(
+      engine
+        .getSnapshot()
+        .tokens.some((t) => t.kind === "paste" && t.text === "line1\nline2\nline3"),
+    ).toBe(true);
 
     expect(engine.historyDown()).toBe(true);
-    expect(engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "README.md")).toBe(true);
-    expect(engine.getSnapshot().tokens.some((t) => t.kind === "paste" && t.text === "draft1\ndraft2\ndraft3")).toBe(true);
+    expect(
+      engine.getSnapshot().tokens.some((t) => t.kind === "mention" && t.value === "README.md"),
+    ).toBe(true);
+    expect(
+      engine
+        .getSnapshot()
+        .tokens.some((t) => t.kind === "paste" && t.text === "draft1\ndraft2\ndraft3"),
+    ).toBe(true);
   });
 
   it("guards against stale async trigger results when user types quickly", async () => {
@@ -628,9 +621,7 @@ describe("core/history & engine", () => {
       value: "src/app.ts",
       label: "app.ts",
     });
-    engine.addAttachments([
-      { id: "f1", name: "log.txt", type: "text/plain", size: 12 },
-    ]);
+    engine.addAttachments([{ id: "f1", name: "log.txt", type: "text/plain", size: 12 }]);
 
     expect(engine.getSnapshot().canUndo).toBe(true);
 
@@ -736,8 +727,7 @@ describe("react/PromptBox", () => {
             {
               char: "/",
               tokenKind: "command",
-              items: (q) =>
-                COMMAND_ITEMS.filter((c) => c.label.includes(q)),
+              items: (q) => COMMAND_ITEMS.filter((c) => c.label.includes(q)),
             },
           ]}
           onChange={() => {}}
@@ -770,10 +760,7 @@ describe("react/PromptBox", () => {
 
     render(
       <StrictMode>
-        <PromptBox
-          triggers={[{ char: "@", items: asyncProvider }]}
-          onSubmit={onSubmit}
-        >
+        <PromptBox triggers={[{ char: "@", items: asyncProvider }]} onSubmit={onSubmit}>
           <PromptBox.Input aria-label="StrictMode Composer" />
           <PromptBox.Popover />
         </PromptBox>
@@ -912,16 +899,12 @@ describe("react/PromptBox", () => {
 
     // ArrowDown moves selection & triggers scrollIntoView({ block: 'nearest' })
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    expect(screen.getAllByRole("option")[1]?.getAttribute("data-active")).toBe(
-      "true",
-    );
+    expect(screen.getAllByRole("option")[1]?.getAttribute("data-active")).toBe("true");
     expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
 
     // Hovering option 0 via mouseMove syncs active index back to 0
     fireEvent.mouseMove(screen.getAllByRole("option")[0]!);
-    expect(screen.getAllByRole("option")[0]?.getAttribute("data-active")).toBe(
-      "true",
-    );
+    expect(screen.getAllByRole("option")[0]?.getAttribute("data-active")).toBe("true");
 
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
@@ -995,9 +978,7 @@ describe("react/PromptBox", () => {
 
     // Preview button toggles <pre> content
     fireEvent.click(screen.getByRole("button", { name: /Preview JSON/i }));
-    expect(document.querySelector('[data-paste-preview="true"]')?.textContent).toBe(
-      jsonPayload,
-    );
+    expect(document.querySelector('[data-paste-preview="true"]')?.textContent).toBe(jsonPayload);
 
     // Submitting with tray paste sends full text & pastes array
     fireEvent.change(input, { target: { value: "Analyze:", selectionStart: 8 } });
@@ -1022,11 +1003,7 @@ describe("react/PromptBox", () => {
     vi.stubGlobal("URL", { ...URL, createObjectURL });
 
     render(
-      <PromptBox
-        triggers={DEFAULT_TRIGGERS}
-        pasteMode="inline"
-        collapsePasteLines={4}
-      >
+      <PromptBox triggers={DEFAULT_TRIGGERS} pasteMode="inline" collapsePasteLines={4}>
         <PromptBox.Attachments />
         <PromptBox.Input aria-label="Composer" />
       </PromptBox>,
@@ -1043,9 +1020,7 @@ describe("react/PromptBox", () => {
     });
 
     expect(input.value).toBe("[JSON · 5 lines]");
-    const chip = screen
-      .getAllByText("[JSON · 5 lines]")[0]!
-      .closest("[data-token-kind]");
+    const chip = screen.getAllByText("[JSON · 5 lines]")[0]!.closest("[data-token-kind]");
     expect(chip?.getAttribute("data-token-kind")).toBe("paste");
 
     fireEvent.click(screen.getByRole("button", { name: /Expand/i }));
@@ -1079,8 +1054,7 @@ describe("react/PromptBox", () => {
     fireEvent.paste(input, {
       clipboardData: {
         files: { length: 1, item: (i: number) => (i === 0 ? img : null) },
-        getData: (type: string) =>
-          type === "text/plain" ? "screenshot.png" : "",
+        getData: (type: string) => (type === "text/plain" ? "screenshot.png" : ""),
       },
     });
 
@@ -1121,20 +1095,18 @@ describe("react/PromptBox", () => {
   });
 
   it("auto-resizes PromptBox.Input between minRows and maxRows", () => {
-    const getComputedStyleSpy = vi
-      .spyOn(window, "getComputedStyle")
-      .mockImplementation(
-        () =>
-          ({
-            fontSize: "16px",
-            lineHeight: "20px",
-            paddingTop: "4px",
-            paddingBottom: "4px",
-            borderTopWidth: "1px",
-            borderBottomWidth: "1px",
-            boxSizing: "border-box",
-          }) as CSSStyleDeclaration,
-      );
+    const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation(
+      () =>
+        ({
+          fontSize: "16px",
+          lineHeight: "20px",
+          paddingTop: "4px",
+          paddingBottom: "4px",
+          borderTopWidth: "1px",
+          borderBottomWidth: "1px",
+          boxSizing: "border-box",
+        }) as CSSStyleDeclaration,
+    );
 
     const { rerender } = render(
       <PromptBox>
@@ -1177,9 +1149,7 @@ describe("react/PromptBox", () => {
     const input = screen.getByLabelText("Controlled Input") as HTMLTextAreaElement;
     expect(input.value).toBe("Controlled");
     expect(input.disabled).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "@" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect((screen.getByRole("button", { name: "@" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
@@ -1200,9 +1170,9 @@ describe("react/PromptBox", () => {
         <PromptBox.Input aria-label="DefaultVal Input" />
       </PromptBox>,
     );
-    expect(
-      (screen.getByLabelText("DefaultVal Input") as HTMLTextAreaElement).value,
-    ).toBe("Uncontrolled seed");
+    expect((screen.getByLabelText("DefaultVal Input") as HTMLTextAreaElement).value).toBe(
+      "Uncontrolled seed",
+    );
     expect(refBox.current).toBeInstanceOf(HTMLDivElement);
   });
 
@@ -1318,11 +1288,7 @@ describe("react/PromptBox", () => {
     ];
 
     render(
-      <PromptBox
-        triggers={richTriggers}
-        onTokenClick={onRootClick}
-        onTokenHover={onRootHover}
-      >
+      <PromptBox triggers={richTriggers} onTokenClick={onRootClick} onTokenHover={onRootHover}>
         <div style={{ position: "relative" }}>
           <PromptBox.HighlightOverlay
             data-testid="interactive-overlay"
@@ -1347,7 +1313,7 @@ describe("react/PromptBox", () => {
     const textSpan = overlay.querySelector('[data-token-kind="text"]') as HTMLElement;
     expect(textSpan.style.pointerEvents).toBe("none");
 
-    const tokenSpan = overlay.querySelector('[data-promptbox-token-id]') as HTMLElement;
+    const tokenSpan = overlay.querySelector("[data-promptbox-token-id]") as HTMLElement;
     expect(tokenSpan.tagName).toBe("SPAN");
     // Chips never intercept the pointer (text selection/caret placement stay intact)
     expect(tokenSpan.style.pointerEvents).toBe("none");
@@ -1637,9 +1603,9 @@ describe("react/PromptBox", () => {
     });
 
     expect(onFileRejected).toHaveBeenCalledTimes(2);
-    expect(onFileRejected.mock.calls[1]![0].map((r) => ({ name: r.file.name, reason: r.reason }))).toEqual([
-      { name: "pasted-excess.png", reason: "maxFiles" },
-    ]);
+    expect(
+      onFileRejected.mock.calls[1]![0].map((r) => ({ name: r.file.name, reason: r.reason })),
+    ).toEqual([{ name: "pasted-excess.png", reason: "maxFiles" }]);
     expect(revokeObjectURL).toHaveBeenCalled();
 
     expect(screen.getByText("exact.txt")).toBeTruthy();
@@ -1657,9 +1623,7 @@ describe("react/PromptBox", () => {
       onFileRejected: zeroRejected,
     });
     zeroEngine.paste("line1\nline2\nline3");
-    zeroEngine.addAttachments([
-      { id: "f0", name: "blocked.txt", type: "text/plain", size: 1 },
-    ]);
+    zeroEngine.addAttachments([{ id: "f0", name: "blocked.txt", type: "text/plain", size: 1 }]);
     expect(zeroEngine.getSnapshot().attachments).toHaveLength(1);
     expect(zeroEngine.getSnapshot().attachments[0]?.kind).toBe("paste");
     expect(zeroRejected).toHaveBeenCalledTimes(1);
@@ -1702,9 +1666,7 @@ describe("react/PromptBox", () => {
     expect(inlineStateEst.pasteChars).toBe("const a = 1;\nconst b = 2;\nconst c = 3;".length);
     expect(inlineStateEst.pasteTokens).toBeGreaterThan(0);
     expect(inlineStateEst.textTokens).toBeGreaterThan(0);
-    expect(inlineStateEst.totalTokens).toBe(
-      inlineStateEst.textTokens + inlineStateEst.pasteTokens,
-    );
+    expect(inlineStateEst.totalTokens).toBe(inlineStateEst.textTokens + inlineStateEst.pasteTokens);
 
     // Tray PasteAttachment + FileAttachment
     const trayEngine = createPromptEngine({
@@ -1863,7 +1825,8 @@ describe("react/PromptBox", () => {
     expect(screen.getByTestId("budget-readout").textContent).toBe("3/20:false");
     fireEvent.change(screen.getByLabelText("Budget Input"), {
       target: {
-        value: "This is a much longer prompt exceeding twenty tokens when estimated by budget helper!",
+        value:
+          "This is a much longer prompt exceeding twenty tokens when estimated by budget helper!",
         selectionStart: 85,
       },
     });
@@ -2066,7 +2029,14 @@ describe("audit regressions (unreleased)", () => {
     const engine = createPromptEngine();
     const realFile = new File(["x"], "pic.png", { type: "image/png" });
     engine.addAttachments([
-      { id: "f1", name: "pic.png", type: "image/png", size: 1, file: realFile, previewUrl: "blob:orig" },
+      {
+        id: "f1",
+        name: "pic.png",
+        type: "image/png",
+        size: 1,
+        file: realFile,
+        previewUrl: "blob:orig",
+      },
     ]);
     engine.destroy();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:orig");
@@ -2107,7 +2077,14 @@ describe("audit regressions (unreleased)", () => {
     const realFile = new File(["x"], "pic.png", { type: "image/png" });
     act(() => {
       engineRef.current!.addAttachments([
-        { id: "f1", name: "pic.png", type: "image/png", size: 1, file: realFile, previewUrl: "blob:orig" },
+        {
+          id: "f1",
+          name: "pic.png",
+          type: "image/png",
+          size: 1,
+          file: realFile,
+          previewUrl: "blob:orig",
+        },
       ]);
     });
     rerender(
@@ -2251,9 +2228,7 @@ describe("audit regressions (unreleased)", () => {
   });
 
   it("re-flips/re-positions the popover on scroll and flips above when there is no room below", async () => {
-    const heightSpy = vi
-      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
-      .mockReturnValue(200);
+    const heightSpy = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
     render(
       <PromptBox triggers={DEFAULT_TRIGGERS}>
         <PromptBox.Input aria-label="Flip Input" />
@@ -2284,7 +2259,9 @@ describe("audit regressions (unreleased)", () => {
 
   it("TokenPreview is absolutely positioned when not portaled (fixed only for portals)", () => {
     render(
-      <PromptBox initialTokens={[{ id: "m1", kind: "mention", trigger: "@", value: "a", label: "a" }]}>
+      <PromptBox
+        initialTokens={[{ id: "m1", kind: "mention", trigger: "@", value: "a", label: "a" }]}
+      >
         <div style={{ position: "relative" }}>
           <PromptBox.HighlightOverlay data-testid="tp-overlay" />
           <PromptBox.Input aria-label="TP Input" />
@@ -2301,7 +2278,11 @@ describe("audit regressions (unreleased)", () => {
   });
 
   it("does not drop distinct clipboard files that share name/size/type", () => {
-    vi.stubGlobal("URL", { ...URL, createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() });
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:x"),
+      revokeObjectURL: vi.fn(),
+    });
     const a = new File(["1"], "image.png", { type: "image/png" });
     const b = new File(["2"], "image.png", { type: "image/png" });
     const items = [a, b, a].map((f) => ({ kind: "file", getAsFile: () => f }));

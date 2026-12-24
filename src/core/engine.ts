@@ -1,9 +1,9 @@
 import type {
   CommandToken,
+  FileAttachment,
   MentionToken,
   PasteAttachment,
   PasteToken,
-  FileAttachment,
   PromptAttachment,
   PromptBoxOptions,
   PromptEngineState,
@@ -20,13 +20,13 @@ import { deserializeDraft, limitTokenDataDepth, type SerializedPromptDraft } fro
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
+  checkAttachments,
   createFileAttachments,
+  isEngineOwned,
   isFileAttachment,
   isPasteAttachment,
-  pasteAttachmentToToken,
-  checkAttachments,
-  isEngineOwned,
   markEngineOwned,
+  pasteAttachmentToToken,
   releaseEngineOwnership,
   releaseRefusedPreviews,
   revokeAttachmentPreviewUrl,
@@ -128,7 +128,7 @@ function areRecordsShallowEqual(
   const bKeys = Object.keys(b);
   if (aKeys.length !== bKeys.length) return false;
   for (const key of aKeys) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) {
+    if (!Object.hasOwn(b, key) || !Object.is(a[key], b[key])) {
       return false;
     }
   }
@@ -144,10 +144,7 @@ function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
   );
 }
 
-function areTriggerItemsEquivalent(
-  a: readonly TriggerItem[],
-  b: readonly TriggerItem[],
-): boolean {
+function areTriggerItemsEquivalent(a: readonly TriggerItem[], b: readonly TriggerItem[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -210,10 +207,7 @@ function areTriggersEquivalent(
   return true;
 }
 
-function areTriggersMatchEqual(
-  a: TriggerMatch | null,
-  b: TriggerMatch | null,
-): boolean {
+function areTriggersMatchEqual(a: TriggerMatch | null, b: TriggerMatch | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return (
@@ -319,9 +313,7 @@ export class PromptEngine {
     );
 
     const seedValue =
-      options.value !== undefined
-        ? options.value
-        : (options.initialValue ?? options.defaultValue);
+      options.value !== undefined ? options.value : (options.initialValue ?? options.defaultValue);
 
     if (options.initialTokens && options.initialTokens.length > 0) {
       this.tokens = normalizeTokens(options.initialTokens);
@@ -371,9 +363,7 @@ export class PromptEngine {
       this.undoStack.setMaxSize(nextOptions.maxUndoStack);
     }
     if (nextOptions.maxSentHistory !== undefined || nextOptions.maxHistory !== undefined) {
-      this.promptHistory.setMaxSize(
-        this.options.maxSentHistory ?? this.options.maxHistory ?? 50,
-      );
+      this.promptHistory.setMaxSize(this.options.maxSentHistory ?? this.options.maxHistory ?? 50);
     }
 
     let needsEvaluate = false;
@@ -382,10 +372,7 @@ export class PromptEngine {
     if (nextOptions.value !== undefined) {
       const currentSerialized = serializeTokens(this.tokens);
       const currentDisplay = getDisplayText(this.tokens);
-      if (
-        nextOptions.value !== currentSerialized &&
-        nextOptions.value !== currentDisplay
-      ) {
+      if (nextOptions.value !== currentSerialized && nextOptions.value !== currentDisplay) {
         // Diff in serialized space so chips outside the changed region survive.
         const reconciled = reconcileSerializedChange(this.tokens, nextOptions.value);
         this.tokens = reconciled.tokens;
@@ -423,9 +410,7 @@ export class PromptEngine {
       needsCommit = true;
     } else if (this.activeTrigger && nextOptions.triggers) {
       // Keep activeTrigger's config reference fresh without forcing re-evaluation
-      const matching = nextOptions.triggers.find(
-        (t) => t.char === this.activeTrigger?.char,
-      );
+      const matching = nextOptions.triggers.find((t) => t.char === this.activeTrigger?.char);
       if (matching) {
         this.activeTrigger = { ...this.activeTrigger, trigger: matching };
       }
@@ -515,9 +500,7 @@ export class PromptEngine {
     this.pushUndoSnapshot();
     // Clone so later mutation of the caller's object never leaks into editor state.
     const fullToken: PromptToken = cloneToken(
-      "id" in token && token.id
-        ? token
-        : ({ ...token, id: createId(token.kind) } as PromptToken),
+      "id" in token && token.id ? token : ({ ...token, id: createId(token.kind) } as PromptToken),
     );
     const result = insertToken(this.tokens, this.cursor, fullToken, options);
     this.tokens = result.tokens;
@@ -545,18 +528,11 @@ export class PromptEngine {
 
     this.pushUndoSnapshot();
     const display = getDisplayText(this.tokens);
-    const withoutTrigger =
-      display.slice(0, match.startOffset) + display.slice(match.endOffset);
-    const cleaned = reconcileTextChange(
-      this.tokens,
-      withoutTrigger,
-      match.startOffset,
-    );
+    const withoutTrigger = display.slice(0, match.startOffset) + display.slice(match.endOffset);
+    const cleaned = reconcileTextChange(this.tokens, withoutTrigger, match.startOffset);
 
     const kind =
-      item.kind ??
-      match.trigger.tokenKind ??
-      (match.char === "/" ? "command" : "mention");
+      item.kind ?? match.trigger.tokenKind ?? (match.char === "/" ? "command" : "mention");
 
     // Cloned so editing token metadata never mutates the trigger item config.
     const token = cloneToken({
@@ -614,10 +590,7 @@ export class PromptEngine {
   /** Delete one character or one entire atomic chip token backward. */
   deleteBackward(): boolean {
     if (this.options.disabled || this.options.readOnly) return false;
-    if (
-      this.tokens.length === 0 ||
-      getCursorTextOffset(this.tokens, this.cursor) === 0
-    ) {
+    if (this.tokens.length === 0 || getCursorTextOffset(this.tokens, this.cursor) === 0) {
       return false;
     }
 
@@ -635,10 +608,7 @@ export class PromptEngine {
   deleteForward(): boolean {
     if (this.options.disabled || this.options.readOnly) return false;
     const totalLen = getDisplayText(this.tokens).length;
-    if (
-      this.tokens.length === 0 ||
-      getCursorTextOffset(this.tokens, this.cursor) >= totalLen
-    ) {
+    if (this.tokens.length === 0 || getCursorTextOffset(this.tokens, this.cursor) >= totalLen) {
       return false;
     }
 
@@ -656,19 +626,13 @@ export class PromptEngine {
   removeToken(tokenId: string): void {
     if (this.options.disabled || this.options.readOnly) return;
     const next = removeToken(this.tokens, tokenId);
-    if (
-      next.length === this.tokens.length &&
-      next.every((t, i) => t === this.tokens[i])
-    ) {
+    if (next.length === this.tokens.length && next.every((t, i) => t === this.tokens[i])) {
       return;
     }
     this.pushUndoSnapshot();
     const prevOffset = getCursorTextOffset(this.tokens, this.cursor);
     this.tokens = next;
-    this.cursor = getCursorFromTextOffset(
-      next,
-      Math.min(prevOffset, getDisplayText(next).length),
-    );
+    this.cursor = getCursorFromTextOffset(next, Math.min(prevOffset, getDisplayText(next).length));
     this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
@@ -681,9 +645,7 @@ export class PromptEngine {
   expandPaste(id: string): void {
     if (this.options.disabled || this.options.readOnly) return;
 
-    const inlineTarget = this.tokens.find(
-      (t) => t.kind === "paste" && t.id === id,
-    );
+    const inlineTarget = this.tokens.find((t) => t.kind === "paste" && t.id === id);
     if (inlineTarget) {
       this.pushUndoSnapshot();
       this.tokens = expandPasteToken(this.tokens, id);
@@ -841,9 +803,7 @@ export class PromptEngine {
 
   /** Resolved keyboard submit mode (`submitMode`, falling back to `submitOnEnter`). */
   getSubmitMode(): SubmitMode {
-    return (
-      this.options.submitMode ?? (this.options.submitOnEnter === false ? "none" : "enter")
-    );
+    return this.options.submitMode ?? (this.options.submitOnEnter === false ? "none" : "enter");
   }
 
   /** Remove an attachment by `id` (revoking any created `blob:` preview URL). */
@@ -1258,10 +1218,7 @@ export class PromptEngine {
     const total = getDisplayText(this.tokens).length;
     this.cursor =
       options?.cursorOffset !== undefined
-        ? getCursorFromTextOffset(
-            this.tokens,
-            Math.max(0, Math.min(options.cursorOffset, total)),
-          )
+        ? getCursorFromTextOffset(this.tokens, Math.max(0, Math.min(options.cursorOffset, total)))
         : { tokenIndex: this.tokens.length, offset: 0 };
     this.suppressedTriggerKey = null;
     this.promptHistory.resetNavigation();
@@ -1275,14 +1232,11 @@ export class PromptEngine {
    * is missing or invalid. Tray paste attachments in the draft replace current ones.
    */
   loadDraft(draft: SerializedPromptDraft | string | null | undefined): boolean {
-    const parsed =
-      typeof draft === "string" ? deserializeDraft(draft) : (draft ?? null);
+    const parsed = typeof draft === "string" ? deserializeDraft(draft) : (draft ?? null);
     if (!parsed || !Array.isArray(parsed.tokens)) return false;
     // A draft object skips `deserializeDraft`: bound its metadata depth the same way.
     this.setTokens(typeof draft === "string" ? parsed.tokens : limitTokenDataDepth(parsed.tokens), {
-      pasteAttachments: Array.isArray(parsed.pasteAttachments)
-        ? parsed.pasteAttachments
-        : [],
+      pasteAttachments: Array.isArray(parsed.pasteAttachments) ? parsed.pasteAttachments : [],
     });
     return true;
   }
@@ -1303,16 +1257,10 @@ export class PromptEngine {
     this.destroyed = false;
     if (this.previewsRevoked) {
       this.previewsRevoked = false;
-      const canCreate =
-        typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
+      const canCreate = typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
       if (canCreate) {
         this.attachments = this.attachments.map((att) => {
-          if (
-            isFileAttachment(att) &&
-            att.file &&
-            att.previewUrl &&
-            att.previewUrl.startsWith("blob:")
-          ) {
+          if (isFileAttachment(att) && att.file && att.previewUrl?.startsWith("blob:")) {
             changed = true;
             const recreated = { ...att, previewUrl: URL.createObjectURL(att.file) };
             markEngineOwned([recreated]);
@@ -1398,7 +1346,7 @@ export class PromptEngine {
 
     const spans = getTokenSpans(this.tokens);
     const span = spans[activeTextTokenIdx];
-    if (!span || span.token.kind !== "text") return null;
+    if (span?.token.kind !== "text") return null;
 
     const localBefore = span.token.text.slice(0, localOffset);
     const hasPrefixSentinel = activeTextTokenIdx > 0;
@@ -1418,9 +1366,7 @@ export class PromptEngine {
     return {
       tokens: cloneTokens(this.tokens),
       cursor: { ...this.cursor },
-      pasteAttachments: this.attachments
-        .filter(isPasteAttachment)
-        .map((p) => ({ ...p })),
+      pasteAttachments: this.attachments.filter(isPasteAttachment).map((p) => ({ ...p })),
       attachmentOrder: this.attachments.map((a) => a.id),
     };
   }
@@ -1478,19 +1424,14 @@ export class PromptEngine {
 
     if (Array.isArray(match.trigger.items)) {
       this.abortSearch();
-      this.triggerItems = fuzzyFilterItems(
-        match.trigger.items,
-        match.query,
-        maxResults,
-      );
+      this.triggerItems = fuzzyFilterItems(match.trigger.items, match.query, maxResults);
       this.triggerLoading = false;
       return;
     }
 
     this.abortSearch();
     const seq = this.searchSeq;
-    const controller =
-      typeof AbortController !== "undefined" ? new AbortController() : null;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     this.abortController = controller;
 
     try {

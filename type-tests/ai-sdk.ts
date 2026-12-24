@@ -3,14 +3,15 @@
  * snippets must type-check against the real Vercel AI SDK types. `ai` and
  * `@ai-sdk/react` are devDependencies only and never enter the bundle.
  */
-import type { CreateUIMessage, ModelMessage, UIMessage, UserModelMessage } from "ai";
+
 import type { UseChatHelpers } from "@ai-sdk/react";
+import type { CreateUIMessage, ModelMessage, UIMessage, UserModelMessage } from "ai";
 import {
+  type PromptSubmitPayload,
   readAttachmentsAsDataUrls,
   toVercelAIMessage,
   toVercelAIUIMessage,
   uploadAttachments,
-  type PromptSubmitPayload,
   type VercelAIMessage,
   type VercelAIUserMessage,
 } from "../src/index.js";

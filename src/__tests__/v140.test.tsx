@@ -1,24 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import {
-  PromptHistory,
-  classifyPasteKind,
-  cloneTokens,
-  createPromptEngine,
-  createWebSpeechDictation,
-  deserializeDraft,
-  extractFilesFromClipboard,
-  fuzzyFilterItems,
-  getCursorFromTextOffset,
-  isWebSpeechSupported,
-  reconcileSerializedChange,
-  reconcileTextChange,
-  sanitizeUrl,
-  toAnthropicContentBlocks,
-  toOpenAIContentParts,
-  toVercelAIMessage,
-} from "../index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseBase64DataUrl } from "../core/url.js";
 import type {
   DictationAdapter,
@@ -31,6 +13,24 @@ import type {
   SpeechRecognitionLike,
   TriggerConfig,
   TriggerItem,
+} from "../index.js";
+import {
+  classifyPasteKind,
+  cloneTokens,
+  createPromptEngine,
+  createWebSpeechDictation,
+  deserializeDraft,
+  extractFilesFromClipboard,
+  fuzzyFilterItems,
+  getCursorFromTextOffset,
+  isWebSpeechSupported,
+  PromptHistory,
+  reconcileSerializedChange,
+  reconcileTextChange,
+  sanitizeUrl,
+  toAnthropicContentBlocks,
+  toOpenAIContentParts,
+  toVercelAIMessage,
 } from "../index.js";
 import {
   PromptBox,
@@ -82,10 +82,7 @@ class MockSpeechRecognition implements SpeechRecognitionLike {
     this.onend?.();
   }
 
-  emitResult(
-    results: Array<{ transcript: string; isFinal: boolean }>,
-    resultIndex = 0,
-  ): void {
+  emitResult(results: Array<{ transcript: string; isFinal: boolean }>, resultIndex = 0): void {
     const list: Record<number, { isFinal: boolean; length: number; 0: { transcript: string } }> & {
       length: number;
     } = { length: results.length };
@@ -149,16 +146,18 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
       trigger: "@",
       value: "a.ts",
       label: "a.ts",
-      meta: JSON.parse('{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safe":42}'),
+      meta: JSON.parse(
+        '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safe":42}',
+      ),
       data: circular,
     };
 
     const cloned = cloneTokens([mention]);
     const clonedMention = cloned[0] as MentionToken;
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    expect(Object.prototype.hasOwnProperty.call(clonedMention.meta, "__proto__")).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(clonedMention.meta, "constructor")).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(clonedMention.meta, "prototype")).toBe(false);
+    expect(Object.hasOwn(clonedMention.meta as object, "__proto__")).toBe(false);
+    expect(Object.hasOwn(clonedMention.meta as object, "constructor")).toBe(false);
+    expect(Object.hasOwn(clonedMention.meta as object, "prototype")).toBe(false);
     expect(clonedMention.meta?.safe).toBe(42);
     expect(clonedMention.data?.ok).toBe(true);
     expect(clonedMention.data?.self).toBe(clonedMention.data);
@@ -168,12 +167,10 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
     const draft = deserializeDraft(rawDraft);
     const tok = draft?.tokens[0] as MentionToken;
     expect(({} as Record<string, unknown>).p).toBeUndefined();
-    expect(Object.prototype.hasOwnProperty.call(tok.meta, "__proto__")).toBe(false);
-    expect(
-      Object.prototype.hasOwnProperty.call(tok.meta?.nested as object, "constructor"),
-    ).toBe(false);
-    expect((tok.meta?.nested as Record<string, unknown>).ok).toBe("yes");
-    expect(Object.prototype.hasOwnProperty.call(tok.data, "prototype")).toBe(false);
+    expect(Object.hasOwn(tok.meta as object, "__proto__")).toBe(false);
+    expect(Object.hasOwn(tok.meta?.nested as object, "constructor")).toBe(false);
+    expect((tok.meta?.nested as Record<string, unknown> | undefined)?.ok).toBe("yes");
+    expect(Object.hasOwn(tok.data as object, "prototype")).toBe(false);
     expect(tok.data?.n).toBe(1);
   });
 
@@ -183,26 +180,36 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
     expect(r1.tokens[0]).toMatchObject({ kind: "text", text: "a😎b" });
 
     const r2 = reconcileSerializedChange(
-      [
-        { id: "m1", kind: "mention", trigger: "@", value: "a😀", label: "a😀" },
-      ],
+      [{ id: "m1", kind: "mention", trigger: "@", value: "a😀", label: "a😀" }],
       "@a😎",
     );
-    expect(r2.tokens.every((t) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(t.kind === "text" ? t.text : ""))).toBe(true);
     expect(
-      r2.tokens.map((t) => (t.kind === "text" ? t.text : t.kind === "paste" ? t.text : t.value)).join(""),
+      r2.tokens.every(
+        (t) =>
+          !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+            t.kind === "text" ? t.text : "",
+          ),
+      ),
+    ).toBe(true);
+    expect(
+      r2.tokens
+        .map((t) => (t.kind === "text" ? t.text : t.kind === "paste" ? t.text : t.value))
+        .join(""),
     ).toBe("@a😎");
   });
 
   it("handles NaN/Infinity offsets in getCursorFromTextOffset and undefined file.type in extractFilesFromClipboard", () => {
     const tokens = [{ id: "t1", kind: "text" as const, text: "hello" }];
     expect(getCursorFromTextOffset(tokens, Number.NaN)).toEqual({ tokenIndex: 0, offset: 0 });
-    expect(getCursorFromTextOffset(tokens, Number.POSITIVE_INFINITY)).toEqual({ tokenIndex: 0, offset: 0 });
+    expect(getCursorFromTextOffset(tokens, Number.POSITIVE_INFINITY)).toEqual({
+      tokenIndex: 0,
+      offset: 0,
+    });
 
     const dt = {
       files: {
         length: 1,
-        item: () => ({ name: "doc.bin", size: 4 } as unknown as File),
+        item: () => ({ name: "doc.bin", size: 4 }) as unknown as File,
       },
     } as unknown as DataTransfer;
     const files = extractFilesFromClipboard(dt);
@@ -537,9 +544,7 @@ describe("voice dictation (v1.4.0)", () => {
     expect(adapter.isSupported).toBe(false);
     expect(adapter.start()).toBe(false);
     expect(adapter.getState()).toBe("error");
-    expect(onError).toHaveBeenCalledWith(
-      expect.objectContaining({ code: "not-supported" }),
-    );
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "not-supported" }));
   });
 
   it("wraps webkitSpeechRecognition with interim/final separation, dedupe, error handling, and full cleanup", () => {
@@ -679,8 +684,7 @@ describe("voice dictation (v1.4.0)", () => {
       </PromptBox>,
     );
     expect(
-      (screen.getByRole("button", { name: "Start voice dictation" }) as HTMLButtonElement)
-        .disabled,
+      (screen.getByRole("button", { name: "Start voice dictation" }) as HTMLButtonElement).disabled,
     ).toBe(true);
 
     cleanup();
@@ -788,8 +792,18 @@ describe("AI SDK multimodal serializers (v1.4.0)", () => {
     expect(vercel.content).toEqual([
       { type: "text", text: "Explain @src/app.ts" },
       { type: "text", text: "Command: /review\nContext (app.ts): @src/app.ts" },
-      { type: "image", image: "https://cdn.example.com/arch.png", mediaType: "image/png", mimeType: "image/png" },
-      { type: "image", image: "data:image/jpg;base64,QUJD", mediaType: "image/jpg", mimeType: "image/jpg" },
+      {
+        type: "image",
+        image: "https://cdn.example.com/arch.png",
+        mediaType: "image/png",
+        mimeType: "image/png",
+      },
+      {
+        type: "image",
+        image: "data:image/jpg;base64,QUJD",
+        mediaType: "image/jpg",
+        mimeType: "image/jpg",
+      },
       {
         type: "file",
         data: "data:application/pdf;base64,UERG",
@@ -863,15 +877,11 @@ describe("AI SDK multimodal serializers (v1.4.0)", () => {
   });
 
   it("throws on unsafe URLs when onUnsafeUrl='throw' and supports custom resolveAttachmentUrl", () => {
-    expect(() =>
-      toVercelAIMessage(samplePayload, { onUnsafeUrl: "throw" }),
-    ).toThrow(TypeError);
-    expect(() =>
-      toOpenAIContentParts(samplePayload, { onUnsafeUrl: "throw" }),
-    ).toThrow(TypeError);
-    expect(() =>
-      toAnthropicContentBlocks(samplePayload, { onUnsafeUrl: "throw" }),
-    ).toThrow(TypeError);
+    expect(() => toVercelAIMessage(samplePayload, { onUnsafeUrl: "throw" })).toThrow(TypeError);
+    expect(() => toOpenAIContentParts(samplePayload, { onUnsafeUrl: "throw" })).toThrow(TypeError);
+    expect(() => toAnthropicContentBlocks(samplePayload, { onUnsafeUrl: "throw" })).toThrow(
+      TypeError,
+    );
 
     const custom = toOpenAIContentParts(
       {

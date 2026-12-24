@@ -15,7 +15,11 @@ function deferred() {
 describe("concurrent submits and history", () => {
   it("a failed submit takes only its own prompt out of the history", async () => {
     const { calls, onSubmit } = deferred();
-    const engine = createPromptEngine({ allowConcurrentSubmit: true, onSubmit, onSubmitError: () => {} });
+    const engine = createPromptEngine({
+      allowConcurrentSubmit: true,
+      onSubmit,
+      onSubmitError: () => {},
+    });
     for (const text of ["old", "A", "B"]) {
       engine.setText(text);
       engine.submit();
@@ -65,7 +69,9 @@ describe("submit that fails after destroy()", () => {
     expect(engine.getSnapshot().attachments).toHaveLength(1);
     expect(live.size).toBe(0);
     engine.resume();
-    expect(live.has((engine.getSnapshot().attachments[0] as { previewUrl: string }).previewUrl)).toBe(true);
+    expect(
+      live.has((engine.getSnapshot().attachments[0] as { previewUrl: string }).previewUrl),
+    ).toBe(true);
     expect(live.size).toBe(1);
   });
 });

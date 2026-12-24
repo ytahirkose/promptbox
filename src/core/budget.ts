@@ -199,8 +199,7 @@ export function estimatePromptTokens(
   }
 
   const joinedText = textParts.join("");
-  const textTokens =
-    joinedText.length > 0 ? estimateTextTokens(joinedText, tokenizer) : 0;
+  const textTokens = joinedText.length > 0 ? estimateTextTokens(joinedText, tokenizer) : 0;
 
   let pasteTokens = 0;
   for (const content of pasteParts) {
@@ -227,8 +226,7 @@ export function estimatePromptTokens(
 
   const totalTokens = textTokens + pasteTokens + attachmentTokens;
   const totalChars = textChars + pasteChars;
-  const hasMaxTokens =
-    typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens);
+  const hasMaxTokens = typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens);
 
   return {
     totalTokens,

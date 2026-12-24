@@ -134,9 +134,7 @@ export interface RejectedFile {
 }
 
 /** Autocomplete suggestion item returned by a trigger provider. */
-export interface TriggerItem<
-  TMeta extends Record<string, unknown> = Record<string, unknown>,
-> {
+export interface TriggerItem<TMeta extends Record<string, unknown> = Record<string, unknown>> {
   id: string;
   label: string;
   value: string;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPromptEngine } from "../index.js";
 import type { FileAttachment, PromptSubmitFailure } from "../index.js";
+import { createPromptEngine } from "../index.js";
 
 // Regression tests for the last review pass (1.6.4): preview URLs around async submits.
 
@@ -30,7 +30,10 @@ describe("1.6.4: preview URLs that are still used are never revoked", () => {
   };
 
   it("app-owned mode: a failed, not restored submit hands its previews to the app", async () => {
-    const { engine, failures, settle } = pendingSubmit({ maxFiles: 1, revokePreviewUrlsOnSubmit: false });
+    const { engine, failures, settle } = pendingSubmit({
+      maxFiles: 1,
+      revokePreviewUrlsOnSubmit: false,
+    });
     engine.addFiles([file("b.png")]);
     settle.reject(new Error("offline"));
     await flush();
@@ -83,7 +86,10 @@ describe("1.6.4: preview URLs that are still used are never revoked", () => {
   });
 
   it("clearOnSubmit: false, app-owned: a removed preview stays with the app", async () => {
-    const { engine, payload, settle } = pendingSubmit({ clearOnSubmit: false, revokePreviewUrlsOnSubmit: false });
+    const { engine, payload, settle } = pendingSubmit({
+      clearOnSubmit: false,
+      revokePreviewUrlsOnSubmit: false,
+    });
     engine.removeAttachment(payload.attachments[0]!.id);
     settle.resolve();
     await flush();

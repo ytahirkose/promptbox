@@ -1,12 +1,3 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
 import type {
   ClipboardEvent,
   CompositionEvent,
@@ -20,22 +11,28 @@ import type {
   TextareaHTMLAttributes,
 } from "react";
 import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
   estimatePromptTokens,
   type TokenEstimate,
   type TokenEstimateOptions,
 } from "../core/budget.js";
 import { getCaretCoordinates as measureCaretCoordinates } from "../core/caret.js";
-import { createPromptEngine } from "../core/engine.js";
 import type { PromptEngine } from "../core/engine.js";
+import { createPromptEngine } from "../core/engine.js";
 import {
   extractFilesFromClipboard,
   markEngineOwned,
   shouldSkipSyntheticFilenamePaste,
 } from "../core/paste.js";
-import {
-  getTokenSpans,
-  snapOffsetOutsideAtomicToken,
-} from "../core/tokens.js";
+import { getTokenSpans, snapOffsetOutsideAtomicToken } from "../core/tokens.js";
 import type {
   ActivePreviewToken,
   AtomicToken,
@@ -47,8 +44,7 @@ import type {
   TriggerItem,
 } from "../types.js";
 
-const useIsomorphicLayoutEffect =
-  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /** Whether the element's window reports a coarse (touch) primary pointer. */
 function isCoarsePointer(el: Element): boolean {
@@ -79,15 +75,9 @@ export interface UsePromptBoxOptions extends PromptBoxOptions {
   /** Optional externally managed `PromptEngine` instance. */
   engine?: PromptEngine;
   /** Optional callback fired when an inline atomic token chip is clicked in `HighlightOverlay`. */
-  onTokenClick?: (
-    token: AtomicToken,
-    event: MouseEvent<HTMLElement>,
-  ) => void;
+  onTokenClick?: (token: AtomicToken, event: MouseEvent<HTMLElement>) => void;
   /** Optional callback fired when an inline atomic token chip is hovered or left in `HighlightOverlay`. */
-  onTokenHover?: (
-    token: AtomicToken | null,
-    event?: MouseEvent<HTMLElement>,
-  ) => void;
+  onTokenHover?: (token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => void;
 }
 
 type InputRefProp =
@@ -111,7 +101,9 @@ export interface UsePromptBoxReturn {
   isDragging: boolean;
   getCaretCoordinates: (offset?: number) => CaretCoordinates | null;
   getTokenEstimate: (options?: TokenEstimateOptions) => TokenEstimate;
-  getRootProps: <T extends HTMLAttributes<HTMLDivElement>>(props?: T) => T & {
+  getRootProps: <T extends HTMLAttributes<HTMLDivElement>>(
+    props?: T,
+  ) => T & {
     "data-empty": "true" | "false";
     "data-open": "true" | "false";
     "data-dragging": "true" | "false";
@@ -147,10 +139,15 @@ export interface UsePromptBoxReturn {
   inspectToken: (token: AtomicToken, rect?: TokenPreviewRect) => void;
   dismissTokenPreview: () => void;
   onTokenClick: (token: AtomicToken, event: MouseEvent<HTMLElement>) => void;
-  onTokenHover: (
-    token: AtomicToken | null,
-    event?: MouseEvent<HTMLElement>,
-  ) => void;
+  onTokenHover: (token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => void;
+}
+
+/** False when a soft-wrapped line puts the two offsets on different rows of the textarea. */
+function isOnSameVisualRow(el: HTMLTextAreaElement, a: number, b: number): boolean {
+  if (a === b) return true;
+  const rowA = measureCaretCoordinates(el, a);
+  const rowB = measureCaretCoordinates(el, b);
+  return Math.abs(rowA.top - rowB.top) < rowA.height / 2;
 }
 
 /**
@@ -159,9 +156,7 @@ export interface UsePromptBoxReturn {
  * semantics, atomic cursor navigation, smart paste-collapse, drag/drop
  * validation, and `<StrictMode>` + SSR safety.
  */
-export function usePromptBox(
-  options: UsePromptBoxOptions = {},
-): UsePromptBoxReturn {
+export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxReturn {
   const {
     engine: externalEngine,
     onTokenClick: userOnTokenClick,
@@ -210,24 +205,17 @@ export function usePromptBox(
     };
   }, [externalEngine, engine]);
 
-  const state = useSyncExternalStore(
-    engine.subscribe,
-    engine.getSnapshot,
-    engine.getSnapshot,
-  );
+  const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
   const compositionEndAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [activePreviewToken, setActivePreviewToken] =
-    useState<ActivePreviewToken | null>(null);
+  const [activePreviewToken, setActivePreviewToken] = useState<ActivePreviewToken | null>(null);
 
   useEffect(() => {
     if (!activePreviewToken) return;
-    const stillExists = state.tokens.some(
-      (t) => t.id === activePreviewToken.token.id,
-    );
+    const stillExists = state.tokens.some((t) => t.id === activePreviewToken.token.id);
     if (!stillExists) {
       setActivePreviewToken(null);
     }
@@ -266,20 +254,14 @@ export function usePromptBox(
 
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
-  const getOptionId = useCallback(
-    (index: number) => `${baseId}-option-${index}`,
-    [baseId],
-  );
+  const getOptionId = useCallback((index: number) => `${baseId}-option-${index}`, [baseId]);
 
   // Sync programmatic cursor updates (chip insertion, atomic deletion, undo, history)
   useIsomorphicLayoutEffect(() => {
     const el = inputRef.current;
     if (!el || isComposingRef.current) return;
     if (el.ownerDocument.activeElement !== el) return;
-    if (
-      el.selectionStart !== state.cursorOffset ||
-      el.selectionEnd !== state.cursorOffset
-    ) {
+    if (el.selectionStart !== state.cursorOffset || el.selectionEnd !== state.cursorOffset) {
       el.setSelectionRange(state.cursorOffset, state.cursorOffset);
     }
   }, [state.displayText, state.cursorOffset]);
@@ -322,8 +304,7 @@ export function usePromptBox(
       const el = inputRef.current;
       if (!el) return null;
       const snap = engine.getSnapshot();
-      const targetOffset =
-        offset ?? snap.activeTrigger?.startOffset ?? snap.cursorOffset;
+      const targetOffset = offset ?? snap.activeTrigger?.startOffset ?? snap.cursorOffset;
       return measureCaretCoordinates(el, targetOffset);
     },
     [engine],
@@ -341,18 +322,12 @@ export function usePromptBox(
       const merged = {
         ...userProps,
         "data-empty": (state.isEmpty ? "true" : "false") as "true" | "false",
-        "data-open": (state.activeTrigger ? "true" : "false") as
-          | "true"
-          | "false",
+        "data-open": (state.activeTrigger ? "true" : "false") as "true" | "false",
         "data-dragging": (isDragging ? "true" : "false") as "true" | "false",
         "data-disabled": (state.disabled ? "true" : "false") as "true" | "false",
         "data-readonly": (state.readOnly ? "true" : "false") as "true" | "false",
-        "data-submitting": (state.isSubmitting ? "true" : "false") as
-          | "true"
-          | "false",
-        "data-streaming": (state.isStreaming ? "true" : "false") as
-          | "true"
-          | "false",
+        "data-submitting": (state.isSubmitting ? "true" : "false") as "true" | "false",
+        "data-streaming": (state.isStreaming ? "true" : "false") as "true" | "false",
         "aria-disabled": state.disabled || userProps?.["aria-disabled"],
         onDragOver: (e: DragEvent<HTMLDivElement>) => {
           const types = e.dataTransfer?.types;
@@ -492,9 +467,7 @@ export function usePromptBox(
             !e.shiftKey &&
             !e.altKey &&
             ((submitMode === "enter" &&
-              (mod ||
-                !engine.getOptions().newlineOnTouchEnter ||
-                !isCoarsePointer(el))) ||
+              (mod || !engine.getOptions().newlineOnTouchEnter || !isCoarsePointer(el))) ||
               (submitMode === "mod-enter" && mod));
 
           // Atomic horizontal cursor navigation across mention/command/paste chips
@@ -502,10 +475,7 @@ export function usePromptBox(
             if (e.key === "ArrowLeft" && selStart > 0) {
               const spans = getTokenSpans(state.tokens);
               const atomicSpan = spans.find(
-                (s) =>
-                  s.token.kind !== "text" &&
-                  selStart > s.start &&
-                  selStart <= s.end,
+                (s) => s.token.kind !== "text" && selStart > s.start && selStart <= s.end,
               );
               if (atomicSpan) {
                 e.preventDefault();
@@ -517,10 +487,7 @@ export function usePromptBox(
             if (e.key === "ArrowRight" && selStart < state.displayText.length) {
               const spans = getTokenSpans(state.tokens);
               const atomicSpan = spans.find(
-                (s) =>
-                  s.token.kind !== "text" &&
-                  selStart >= s.start &&
-                  selStart < s.end,
+                (s) => s.token.kind !== "text" && selStart >= s.start && selStart < s.end,
               );
               if (atomicSpan) {
                 e.preventDefault();
@@ -561,10 +528,7 @@ export function usePromptBox(
               engine.moveActiveItem(-1);
               return;
             }
-            if (
-              (e.key === "Enter" || e.key === "Tab") &&
-              state.triggerItems.length > 0
-            ) {
+            if ((e.key === "Enter" || e.key === "Tab") && state.triggerItems.length > 0) {
               const selected = state.triggerItems[state.activeItemIndex];
               if (selected) {
                 e.preventDefault();
@@ -602,35 +566,32 @@ export function usePromptBox(
             return;
           }
 
-          if (
-            !state.activeTrigger &&
-            !mod &&
-            !e.shiftKey &&
-            !e.altKey &&
-            selStart === selEnd
-          ) {
+          if (!state.activeTrigger && !mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
             if (e.key === "ArrowUp") {
               const before = state.displayText.slice(0, selStart);
-              if (!/[\r\n]/.test(before) && engine.recallPreviousPrompt()) {
+              if (
+                !/[\r\n]/.test(before) &&
+                isOnSameVisualRow(e.currentTarget, selStart, 0) &&
+                engine.recallPreviousPrompt()
+              ) {
                 e.preventDefault();
                 return;
               }
             }
             if (e.key === "ArrowDown") {
               const after = state.displayText.slice(selEnd);
-              if (!/[\r\n]/.test(after) && engine.recallNextPrompt()) {
+              if (
+                !/[\r\n]/.test(after) &&
+                isOnSameVisualRow(e.currentTarget, selEnd, state.displayText.length) &&
+                engine.recallNextPrompt()
+              ) {
                 e.preventDefault();
                 return;
               }
             }
           }
 
-          if (
-            e.key === "Backspace" &&
-            !mod &&
-            !e.altKey &&
-            selStart === selEnd
-          ) {
+          if (e.key === "Backspace" && !mod && !e.altKey && selStart === selEnd) {
             engine.setCursorOffset(selStart);
             if (engine.isAtAtomicBoundary()) {
               e.preventDefault();
@@ -639,12 +600,7 @@ export function usePromptBox(
             return;
           }
 
-          if (
-            e.key === "Delete" &&
-            !mod &&
-            !e.altKey &&
-            selStart === selEnd
-          ) {
+          if (e.key === "Delete" && !mod && !e.altKey && selStart === selEnd) {
             engine.setCursorOffset(selStart);
             if (engine.isBeforeAtomicBoundary()) {
               e.preventDefault();
@@ -732,18 +688,12 @@ export function usePromptBox(
   );
   const undo = useCallback(() => engine.undo(), [engine]);
   const redo = useCallback(() => engine.redo(), [engine]);
-  const recallPreviousPrompt = useCallback(
-    () => engine.recallPreviousPrompt(),
-    [engine],
-  );
+  const recallPreviousPrompt = useCallback(() => engine.recallPreviousPrompt(), [engine]);
   const recallNextPrompt = useCallback(() => engine.recallNextPrompt(), [engine]);
   const getSentHistory = useCallback(() => engine.getSentHistory(), [engine]);
   const removeToken = useCallback((id: string) => engine.removeToken(id), [engine]);
   const expandPaste = useCallback((id: string) => engine.expandPaste(id), [engine]);
-  const removeAttachment = useCallback(
-    (id: string) => engine.removeAttachment(id),
-    [engine],
-  );
+  const removeAttachment = useCallback((id: string) => engine.removeAttachment(id), [engine]);
   const selectTriggerItem = useCallback(
     (item: TriggerItem) => {
       engine.selectTriggerItem(item);
@@ -774,17 +724,16 @@ export function usePromptBox(
       } else {
         let domRect: DOMRect | undefined;
         const ownerDoc =
-          inputRef.current?.ownerDocument ??
-          (typeof document !== "undefined" ? document : null);
+          inputRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
         if (ownerDoc) {
           if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
             domRect = ownerDoc
               .querySelector(`[data-promptbox-token-id="${CSS.escape(token.id)}"]`)
               ?.getBoundingClientRect();
           } else {
-            const matched = Array.from(
-              ownerDoc.querySelectorAll("[data-promptbox-token-id]"),
-            ).find((el) => el.getAttribute("data-promptbox-token-id") === token.id);
+            const matched = Array.from(ownerDoc.querySelectorAll("[data-promptbox-token-id]")).find(
+              (el) => el.getAttribute("data-promptbox-token-id") === token.id,
+            );
             domRect = matched?.getBoundingClientRect();
           }
         }
@@ -821,19 +770,13 @@ export function usePromptBox(
     setActivePreviewToken(null);
   }, []);
 
-  const onTokenClick = useCallback(
-    (token: AtomicToken, event: MouseEvent<HTMLElement>) => {
-      onTokenClickRef.current?.(token, event);
-    },
-    [],
-  );
+  const onTokenClick = useCallback((token: AtomicToken, event: MouseEvent<HTMLElement>) => {
+    onTokenClickRef.current?.(token, event);
+  }, []);
 
-  const onTokenHover = useCallback(
-    (token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => {
-      onTokenHoverRef.current?.(token, event);
-    },
-    [],
-  );
+  const onTokenHover = useCallback((token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => {
+    onTokenHoverRef.current?.(token, event);
+  }, []);
 
   return {
     engine,

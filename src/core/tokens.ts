@@ -68,9 +68,7 @@ export function getTokenDisplayText(token: PromptToken): string {
       return token.text;
     case "mention":
     case "command":
-      return token.label.startsWith(token.trigger)
-        ? token.label
-        : `${token.trigger}${token.label}`;
+      return token.label.startsWith(token.trigger) ? token.label : `${token.trigger}${token.label}`;
     case "paste":
       return `[${token.label}]`;
   }
@@ -83,9 +81,7 @@ export function getTokenSerializedText(token: PromptToken): string {
       return token.text;
     case "mention":
     case "command":
-      return token.value.startsWith(token.trigger)
-        ? token.value
-        : `${token.trigger}${token.value}`;
+      return token.value.startsWith(token.trigger) ? token.value : `${token.trigger}${token.value}`;
     case "paste":
       return token.text;
   }
@@ -189,10 +185,7 @@ export function snapOffsetOutsideAtomicToken(
 }
 
 /** Convert a `TokenCursor` into a UTF-16 character offset within `getDisplayText(tokens)`. */
-export function getCursorTextOffset(
-  tokens: readonly PromptToken[],
-  cursor: TokenCursor,
-): number {
+export function getCursorTextOffset(tokens: readonly PromptToken[], cursor: TokenCursor): number {
   const spans = getTokenSpans(tokens);
   if (spans.length === 0 || cursor.tokenIndex < 0) {
     return 0;
@@ -293,10 +286,7 @@ function spliceTokenAtCursor(
 ): { tokens: PromptToken[]; cursorOffset: number } {
   const spans = getTokenSpans(tokens);
   const baseOffset = getCursorTextOffset(tokens, cursor);
-  const insertedLen = inserted.reduce(
-    (sum, t) => sum + getTokenDisplayText(t).length,
-    0,
-  );
+  const insertedLen = inserted.reduce((sum, t) => sum + getTokenDisplayText(t).length, 0);
 
   if (tokens.length === 0) {
     return {
@@ -353,11 +343,9 @@ export function insertText(
   if (text.length === 0) {
     return { tokens: [...tokens], cursor };
   }
-  const { tokens: nextTokens, cursorOffset } = spliceTokenAtCursor(
-    tokens,
-    cursor,
-    [createTextToken(text)],
-  );
+  const { tokens: nextTokens, cursorOffset } = spliceTokenAtCursor(tokens, cursor, [
+    createTextToken(text),
+  ]);
   return {
     tokens: nextTokens,
     cursor: getCursorFromTextOffset(nextTokens, cursorOffset),
@@ -375,11 +363,7 @@ export function insertToken(
   if (options?.trailingSpace) {
     inserted.push(createTextToken(" "));
   }
-  const { tokens: nextTokens, cursorOffset } = spliceTokenAtCursor(
-    tokens,
-    cursor,
-    inserted,
-  );
+  const { tokens: nextTokens, cursorOffset } = spliceTokenAtCursor(tokens, cursor, inserted);
   return {
     tokens: nextTokens,
     cursor: getCursorFromTextOffset(nextTokens, cursorOffset),
@@ -588,22 +572,14 @@ export function deleteForward(
 }
 
 /** Remove a token by `tokenId` and normalize adjacent TextTokens. */
-export function removeToken(
-  tokens: readonly PromptToken[],
-  tokenId: string,
-): PromptToken[] {
+export function removeToken(tokens: readonly PromptToken[], tokenId: string): PromptToken[] {
   return normalizeTokens(tokens.filter((t) => t.id !== tokenId));
 }
 
 /** Expand a collapsed `PasteToken` back into a plain editable `TextToken`. */
-export function expandPasteToken(
-  tokens: readonly PromptToken[],
-  tokenId: string,
-): PromptToken[] {
+export function expandPasteToken(tokens: readonly PromptToken[], tokenId: string): PromptToken[] {
   const next = tokens.map((token) =>
-    token.kind === "paste" && token.id === tokenId
-      ? createTextToken(token.text)
-      : token,
+    token.kind === "paste" && token.id === tokenId ? createTextToken(token.text) : token,
   );
   return normalizeTokens(next);
 }
@@ -674,10 +650,7 @@ export function reconcileTextChange(
     prefixLen = clampDiffPrefix(prevDisplay, prefixLen);
 
     let suffixLen = 0;
-    const maxSuffix = Math.min(
-      minLen - prefixLen,
-      nextDisplayText.length - clampedSel,
-    );
+    const maxSuffix = Math.min(minLen - prefixLen, nextDisplayText.length - clampedSel);
     while (
       suffixLen < maxSuffix &&
       prevDisplay.charCodeAt(prevDisplay.length - 1 - suffixLen) ===
@@ -689,10 +662,7 @@ export function reconcileTextChange(
 
     editStart = prefixLen;
     editEnd = prevDisplay.length - suffixLen;
-    insertedText = nextDisplayText.slice(
-      prefixLen,
-      nextDisplayText.length - suffixLen,
-    );
+    insertedText = nextDisplayText.slice(prefixLen, nextDisplayText.length - suffixLen);
   }
 
   const spans = getTokenSpans(prevTokens);
@@ -723,9 +693,7 @@ export function reconcileTextChange(
       if (span.token.kind === "text") {
         const localPos = editStart - span.start;
         const updated =
-          span.token.text.slice(0, localPos) +
-          insertedText +
-          span.token.text.slice(localPos);
+          span.token.text.slice(0, localPos) + insertedText + span.token.text.slice(localPos);
         next.push({ ...span.token, text: updated });
         insertedDone = true;
       } else if (editStart <= span.start) {
@@ -744,22 +712,16 @@ export function reconcileTextChange(
     // Replacement range overlaps this span
     if (span.token.kind === "text") {
       const keepBefore =
-        editStart > span.start
-          ? span.token.text.slice(0, editStart - span.start)
-          : "";
-      const keepAfter =
-        editEnd < span.end ? span.token.text.slice(editEnd - span.start) : "";
+        editStart > span.start ? span.token.text.slice(0, editStart - span.start) : "";
+      const keepAfter = editEnd < span.end ? span.token.text.slice(editEnd - span.start) : "";
       if (keepBefore) next.push(createTextToken(keepBefore));
       pushInserted();
       if (keepAfter) next.push(createTextToken(keepAfter));
     } else {
       // Partial or full replacement across an atomic token drops the chip while keeping any surviving literal slice
       const keepBefore =
-        editStart > span.start
-          ? span.display.slice(0, editStart - span.start)
-          : "";
-      const keepAfter =
-        editEnd < span.end ? span.display.slice(editEnd - span.start) : "";
+        editStart > span.start ? span.display.slice(0, editStart - span.start) : "";
+      const keepAfter = editEnd < span.end ? span.display.slice(editEnd - span.start) : "";
       if (keepBefore) next.push(createTextToken(keepBefore));
       pushInserted();
       if (keepAfter) next.push(createTextToken(keepAfter));
@@ -815,10 +777,7 @@ export function reconcileSerializedChange(
 
   const editStart = prefixLen;
   const editEnd = prevSerialized.length - suffixLen;
-  const inserted = nextSerializedText.slice(
-    prefixLen,
-    nextSerializedText.length - suffixLen,
-  );
+  const inserted = nextSerializedText.slice(prefixLen, nextSerializedText.length - suffixLen);
 
   const before: PromptToken[] = [];
   const after: PromptToken[] = [];

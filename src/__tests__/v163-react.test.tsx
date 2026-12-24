@@ -15,7 +15,9 @@ describe("F6 (React): pasted files rejected past maxFiles release their previews
         <PromptBox.Input aria-label="Composer" />
       </PromptBox>,
     );
-    const files = ["a.png", "b.png", "c.png"].map((name) => new File(["x"], name, { type: "image/png" }));
+    const files = ["a.png", "b.png", "c.png"].map(
+      (name) => new File(["x"], name, { type: "image/png" }),
+    );
     fireEvent.paste(screen.getByLabelText("Composer"), {
       clipboardData: {
         getData: () => "",

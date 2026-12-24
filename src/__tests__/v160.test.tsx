@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PromptBoxOptions, PromptEngineState } from "../index.js";
 import {
   createFileAttachments,
   createPromptEngine,
   detectActiveTrigger,
   inferMimeTypeFromName,
 } from "../index.js";
-import type { PromptBoxOptions, PromptEngineState } from "../index.js";
 import { PromptBox } from "../react/index.js";
 
 afterEach(() => {
@@ -25,7 +25,11 @@ describe("v1.6.0 engine fixes", () => {
   });
 
   it("B1: unsetting allowConcurrentSubmit while streaming recomputes canSubmit", () => {
-    const engine = createPromptEngine({ isStreaming: true, allowConcurrentSubmit: true, value: "hi" });
+    const engine = createPromptEngine({
+      isStreaming: true,
+      allowConcurrentSubmit: true,
+      value: "hi",
+    });
     expect(engine.getSnapshot().canSubmit).toBe(true);
     engine.updateOptions({ allowConcurrentSubmit: undefined });
     expect(engine.getSnapshot().canSubmit).toBe(false);
@@ -51,7 +55,10 @@ describe("v1.6.0 engine fixes", () => {
 });
 
 describe("v1.6.0 trigger detection", () => {
-  const triggers = [{ char: "@", items: [] }, { char: "/", items: [] }];
+  const triggers = [
+    { char: "@", items: [] },
+    { char: "/", items: [] },
+  ];
 
   it("B5: stays linear on long text full of non-boundary trigger characters", () => {
     const text = "x@".repeat(100_000);
@@ -184,7 +191,11 @@ function officeClipboard(text: string, file: File) {
     items: [],
     types: ["text/plain", "text/html", "Files"],
     getData: (type: string) =>
-      type === "text/plain" ? text : type === "text/html" ? "<table><tr><td>a</td></tr></table>" : "",
+      type === "text/plain"
+        ? text
+        : type === "text/html"
+          ? "<table><tr><td>a</td></tr></table>"
+          : "",
   };
 }
 

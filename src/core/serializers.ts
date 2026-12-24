@@ -10,11 +10,8 @@ import type {
 } from "../types.js";
 import { normalizeLimit } from "./limits.js";
 import { isFileAttachment, isPasteAttachment } from "./paste.js";
-import {
-  parseBase64DataUrl,
-  sanitizeUrl,
-  stripSchemeObfuscation,
-} from "./url.js";
+import { isBidiControl, isControlCode, isInvisible, KEPT_IN_DISPLAY_TEXT } from "./unicode.js";
+import { parseBase64DataUrl, sanitizeUrl, stripSchemeObfuscation } from "./url.js";
 
 /** Input shape accepted by multimodal prompt serializers. */
 export type PromptSerializerInput =
@@ -131,10 +128,7 @@ export interface VercelAIFilePart {
 }
 
 /** Union of Vercel AI SDK content parts emitted by `toVercelAIMessage`. */
-export type VercelAIContentPart =
-  | VercelAITextPart
-  | VercelAIImagePart
-  | VercelAIFilePart;
+export type VercelAIContentPart = VercelAITextPart | VercelAIImagePart | VercelAIFilePart;
 
 /** Vercel AI SDK-compatible multimodal message object. */
 export interface VercelAIMessage {
@@ -177,9 +171,7 @@ export interface OpenAIFileContentPart {
 
 /** Union of OpenAI Chat Completions content parts emitted by `toOpenAIContentParts`. */
 export type OpenAIContentPart =
-  | OpenAITextContentPart
-  | OpenAIImageUrlContentPart
-  | OpenAIFileContentPart;
+  OpenAITextContentPart | OpenAIImageUrlContentPart | OpenAIFileContentPart;
 
 /** Text input part for the OpenAI Responses API. */
 export interface OpenAIResponsesInputText {
@@ -201,9 +193,7 @@ export type OpenAIResponsesInputFile =
 
 /** Union of OpenAI Responses API input content parts emitted by `toOpenAIResponsesContent`. */
 export type OpenAIResponsesContentPart =
-  | OpenAIResponsesInputText
-  | OpenAIResponsesInputImage
-  | OpenAIResponsesInputFile;
+  OpenAIResponsesInputText | OpenAIResponsesInputImage | OpenAIResponsesInputFile;
 
 /** Text block for Anthropic Messages API. */
 export interface AnthropicTextBlock {
@@ -235,9 +225,7 @@ export interface AnthropicDocumentBlock {
 
 /** Union of Anthropic Messages API content blocks emitted by `toAnthropicContentBlocks`. */
 export type AnthropicContentBlock =
-  | AnthropicTextBlock
-  | AnthropicImageBlock
-  | AnthropicDocumentBlock;
+  AnthropicTextBlock | AnthropicImageBlock | AnthropicDocumentBlock;
 
 type ResolvedUrlResult =
   | { status: "ok"; url: string; isImage: boolean }
@@ -245,29 +233,31 @@ type ResolvedUrlResult =
   | { status: "missing" }
   | { status: "blob_disallowed" };
 
-const ANTHROPIC_IMAGE_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-]);
+const ANTHROPIC_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+/** Label for bracketed placeholders: brackets in a name cannot close the placeholder early. */
+function placeholderLabel(name: string): string {
+  return name.replace(/\[/g, "(").replace(/\]/g, ")");
+}
 
 /**
- * Single-line label for prompt text (placeholders, `<file name>`, titles): C0/DEL/C1
- * controls and the Unicode line/paragraph separators become one space.
+ * Single-line label for prompt text (placeholders, `<file name>`, titles): C0/DEL/C1 and bidi
+ * controls and the Unicode line/paragraph separators become one space (a name such as
+ * `invoice\u202Egpj.exe` must not display as `invoiceexe.jpg`); other invisible characters are
+ * removed, except joiners and emoji presentation selectors.
  */
 function cleanLabel(text: string): string {
   let out = "";
   let prevSpace = false;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (isControlCode(code) || isBidiControl(code) || code === 0x2028 || code === 0x2029) {
       if (!prevSpace) {
         out += " ";
         prevSpace = true;
       }
-    } else {
-      out += text[i]!;
+    } else if (KEPT_IN_DISPLAY_TEXT.has(code) || !isInvisible(code, ch)) {
+      out += ch;
       prevSpace = false;
     }
   }
@@ -301,10 +291,7 @@ function isHttpUrlPrefix(raw: string): boolean {
   return lower.startsWith("https://") || lower.startsWith("http://");
 }
 
-function resolveFileUrl(
-  file: FileAttachment,
-  options: PromptSerializerOptions,
-): ResolvedUrlResult {
+function resolveFileUrl(file: FileAttachment, options: PromptSerializerOptions): ResolvedUrlResult {
   const allowBlob = options.allowBlobUrls ?? false;
   const metaUrl = typeof file.meta?.url === "string" ? file.meta.url : undefined;
   // A hosted `meta.url` (e.g. from `uploadAttachments`) wins over a browser-local
@@ -362,11 +349,16 @@ type InlineTextResult =
   | { status: "invalid" }
   | { status: "not_text" };
 
-function getDataUrlHeader(url: string): { mime: string; params: string[]; base64: boolean; payload: string } | null {
+function getDataUrlHeader(
+  url: string,
+): { mime: string; params: string[]; base64: boolean; payload: string } | null {
   if (url.slice(0, 5).toLowerCase() !== "data:") return null;
   const comma = url.indexOf(",");
   if (comma === -1) return null;
-  const parts = url.slice(5, comma).split(";").map((p) => p.trim());
+  const parts = url
+    .slice(5, comma)
+    .split(";")
+    .map((p) => p.trim());
   const mime = (parts.shift() || "text/plain").toLowerCase();
   const base64 = parts.length > 0 && parts[parts.length - 1]!.toLowerCase() === "base64";
   if (base64) parts.pop();
@@ -377,7 +369,8 @@ function base64ToBytes(b64: string): Uint8Array | null {
   const clean = b64.replace(/[\s]/g, "");
   if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(clean)) return null;
   const normalized = clean.replace(/-/g, "+").replace(/_/g, "/");
-  const maybeBuffer = (globalThis as { Buffer?: { from(s: string, enc: string): Uint8Array } }).Buffer;
+  const maybeBuffer = (globalThis as { Buffer?: { from(s: string, enc: string): Uint8Array } })
+    .Buffer;
   try {
     if (maybeBuffer) return new Uint8Array(maybeBuffer.from(normalized, "base64"));
     const binary = atob(normalized);
@@ -391,7 +384,8 @@ function base64ToBytes(b64: string): Uint8Array | null {
 
 /** Strip 7-bit ANSI/VT escape sequences (colour codes in `.log` files, terminal output). */
 // eslint-disable-next-line no-control-regex
-const ANSI_ESCAPE_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+const ANSI_ESCAPE_RE =
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
 
 /**
  * C1 control characters (U+0080–009F). In decoded text they are invisible noise, most
@@ -474,7 +468,9 @@ function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
   const header = getDataUrlHeader(url);
   if (!header || !TEXT_LIKE_MIME_TYPES.has(header.mime)) return { status: "not_text" };
   const charsetParam = header.params.find((p) => p.toLowerCase().startsWith("charset="));
-  const charset = charsetParam ? charsetParam.slice(8).replace(/"/g, "").trim().toLowerCase() : "utf-8";
+  const charset = charsetParam
+    ? charsetParam.slice(8).replace(/"/g, "").trim().toLowerCase()
+    : "utf-8";
   const limit = maxChars;
   if (typeof TextDecoder === "undefined") return { status: "invalid" };
 
@@ -490,7 +486,9 @@ function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
       // Slice before removing whitespace (with headroom for line-wrapped base64),
       // so a huge payload is never copied in full.
       const rawPrefix =
-        header.payload.length > b64Budget * 2 + 64 ? header.payload.slice(0, b64Budget * 2 + 64) : header.payload;
+        header.payload.length > b64Budget * 2 + 64
+          ? header.payload.slice(0, b64Budget * 2 + 64)
+          : header.payload;
       let clean = rawPrefix.replace(/\s/g, "");
       if (rawPrefix.length < header.payload.length || clean.length > b64Budget) {
         truncated = true;
@@ -499,10 +497,14 @@ function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
       bytes = base64ToBytes(clean);
     } else {
       const rawPayload =
-        header.payload.length > limit * 9 + 9 ? header.payload.slice(0, limit * 9 + 9) : header.payload;
+        header.payload.length > limit * 9 + 9
+          ? header.payload.slice(0, limit * 9 + 9)
+          : header.payload;
       if (rawPayload.length < header.payload.length) truncated = true;
       // Drop a trailing partial %XX escape introduced by slicing.
-      bytes = percentPayloadToBytes(truncated ? rawPayload.replace(/%[0-9a-f]?$/i, "") : rawPayload);
+      bytes = percentPayloadToBytes(
+        truncated ? rawPayload.replace(/%[0-9a-f]?$/i, "") : rawPayload,
+      );
     }
     if (!bytes) return { status: "invalid" };
     // A sliced payload may end mid-character: decode leniently and stream so
@@ -527,7 +529,11 @@ function decodeTextDataUrl(url: string, maxChars: number): InlineTextResult {
 }
 
 function escapeAttr(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function formatTruncationMarker(maxChars: number): string {
@@ -603,9 +609,7 @@ function buildContextSummary(
   const lines: string[] = [];
 
   for (const cmd of commands) {
-    const display = cmd.value.startsWith(cmd.trigger)
-      ? cmd.value
-      : `${cmd.trigger}${cmd.value}`;
+    const display = cmd.value.startsWith(cmd.trigger) ? cmd.value : `${cmd.trigger}${cmd.value}`;
     lines.push(`Command: ${display}`);
   }
   for (const mention of mentions) {
@@ -628,20 +632,17 @@ function placeholderMime(file: FileAttachment): string {
 }
 
 function formatFilePlaceholder(file: FileAttachment): string {
-  return `[Attached file: ${fileLabel(file)} (${placeholderMime(file)})]`;
+  return `[Attached file: ${placeholderLabel(fileLabel(file))} (${placeholderMime(file)})]`;
 }
 
-function handleUnsafeUrl(
-  file: FileAttachment,
-  options: PromptSerializerOptions,
-): string | null {
+function handleUnsafeUrl(file: FileAttachment, options: PromptSerializerOptions): string | null {
   const mode = options.onUnsafeUrl ?? "omit";
   const name = cleanLabel(file.name) || "attachment";
   if (mode === "throw") {
     throw new TypeError(`Rejected unsafe attachment URL for "${name}".`);
   }
   if (mode === "placeholder") {
-    return `[Attachment omitted: ${name}]`;
+    return `[Attachment omitted: ${placeholderLabel(name)}]`;
   }
   return null;
 }
@@ -812,7 +813,7 @@ export function toOpenAIContentParts(
         },
       });
     } else if (includePlaceholders) {
-      const name = fileLabel(att);
+      const name = placeholderLabel(fileLabel(att));
       const mime = placeholderMime(att);
       parts.push({
         type: "text",
@@ -971,18 +972,13 @@ export function toAnthropicContentBlocks(
         continue;
       }
       const parsed = parseBase64DataUrl(resolved.url);
-      const normalizedMime =
-        parsed?.mimeType === "image/jpg" ? "image/jpeg" : parsed?.mimeType;
+      const normalizedMime = parsed?.mimeType === "image/jpg" ? "image/jpeg" : parsed?.mimeType;
       if (parsed && normalizedMime && ANTHROPIC_IMAGE_TYPES.has(normalizedMime)) {
         blocks.push({
           type: "image",
           source: {
             type: "base64",
-            media_type: normalizedMime as
-              | "image/jpeg"
-              | "image/png"
-              | "image/gif"
-              | "image/webp",
+            media_type: normalizedMime as "image/jpeg" | "image/png" | "image/gif" | "image/webp",
             data: parsed.data,
           },
         });
@@ -1177,7 +1173,9 @@ function isInlineableAttachment(file: FileAttachment): boolean {
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  const maybeBuffer = (globalThis as { Buffer?: { from(b: Uint8Array): { toString(enc: string): string } } }).Buffer;
+  const maybeBuffer = (
+    globalThis as { Buffer?: { from(b: Uint8Array): { toString(enc: string): string } } }
+  ).Buffer;
   if (maybeBuffer) return maybeBuffer.from(bytes).toString("base64");
   let binary = "";
   const chunk = 0x8000;
@@ -1222,8 +1220,12 @@ export async function readAttachmentsAsDataUrls<T extends PromptSerializerInput>
   prompt: T,
   options: ReadAttachmentsAsDataUrlsOptions = {},
 ): Promise<T> {
-  const maxBytes = normalizeLimit(options.maxBytes, DEFAULT_MAX_READ_BYTES, { allowInfinity: true });
-  const maxTotalBytes = normalizeLimit(options.maxTotalBytes, Number.POSITIVE_INFINITY, { allowInfinity: true });
+  const maxBytes = normalizeLimit(options.maxBytes, DEFAULT_MAX_READ_BYTES, {
+    allowInfinity: true,
+  });
+  const maxTotalBytes = normalizeLimit(options.maxTotalBytes, Number.POSITIVE_INFINITY, {
+    allowInfinity: true,
+  });
   const filter = options.filter ?? isInlineableAttachment;
   const attachments = prompt.attachments ?? [];
 
@@ -1288,7 +1290,9 @@ export interface UploadAttachmentsOptions {
  */
 export async function uploadAttachments<T extends PromptSerializerInput>(
   prompt: T,
-  upload: (file: FileAttachment & { file: File }) => Promise<AttachmentUploadResult> | AttachmentUploadResult,
+  upload: (
+    file: FileAttachment & { file: File },
+  ) => Promise<AttachmentUploadResult> | AttachmentUploadResult,
   options: UploadAttachmentsOptions = {},
 ): Promise<T> {
   const filter =
@@ -1307,7 +1311,10 @@ export async function uploadAttachments<T extends PromptSerializerInput>(
         const raw = typeof result === "string" ? result : result?.url;
         const safe = typeof raw === "string" && isHttpUrlPrefix(raw) ? sanitizeUrl(raw) : null;
         if (!safe) {
-          options.onError?.(att, new TypeError(`Upload returned no safe http(s) URL for "${att.name}".`));
+          options.onError?.(
+            att,
+            new TypeError(`Upload returned no safe http(s) URL for "${att.name}".`),
+          );
           return att;
         }
         return { ...att, meta: { ...(att.meta ?? {}), url: safe } };

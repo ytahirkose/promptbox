@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FileAttachment, PasteAttachment } from "../index.js";
 import {
   createFileAttachments,
   createPromptEngine,
@@ -10,7 +11,6 @@ import {
   toVercelAIUIMessage,
   validateAttachments,
 } from "../index.js";
-import type { FileAttachment, PasteAttachment } from "../index.js";
 
 // Regression tests for the fourth review pass (1.6.3).
 
@@ -204,7 +204,10 @@ describe("L3: rejection never revokes a preview still shown in the composer", ()
 
   it("revokePreviewUrlsOnSubmit=false: the engine leaves rejected previews to the caller", () => {
     const revoke = mockBlobUrls();
-    const engine = createPromptEngine({ accept: "application/pdf", revokePreviewUrlsOnSubmit: false });
+    const engine = createPromptEngine({
+      accept: "application/pdf",
+      revokePreviewUrlsOnSubmit: false,
+    });
     engine.addAttachments(createFileAttachments([new File(["x"], "a.png", { type: "image/png" })]));
     expect(revoke).not.toHaveBeenCalled();
   });
@@ -258,7 +261,10 @@ describe("L2: every attachment name that leaves the library is single-line", () 
       size: 1,
       dataUrl: "data:image/png;base64,iVBORw0KGgo=",
     };
-    const [imgPart] = toVercelAIMessage({ text: "", attachments: [img] }, { imagePart: "file" }).content;
+    const [imgPart] = toVercelAIMessage(
+      { text: "", attachments: [img] },
+      { imagePart: "file" },
+    ).content;
     expect(imgPart).toMatchObject({ type: "file", filename: CLEAN });
   });
 
@@ -288,7 +294,8 @@ describe("F5/N1: C1 controls are removed one by one, never with the text after t
   const doubleEncoded = (text: string) => Buffer.from(text, "utf8").toString("latin1");
 
   it("keeps double-encoded (UTF-8 read as Latin-1) text intact apart from the C1 bytes", () => {
-    const original = "He said \u201chello\u201d and then a very important paragraph. She said \u201cbye\u201d end.";
+    const original =
+      "He said \u201chello\u201d and then a very important paragraph. She said \u201cbye\u201d end.";
     const mangled = doubleEncoded(original);
     const text = inlineText(mangled);
     expect(text).toContain("very important paragraph");
@@ -305,7 +312,7 @@ describe("F5/N1: C1 controls are removed one by one, never with the text after t
   });
 
   it("an 8-bit CSI cannot hide a closing </file tag", () => {
-    const text = inlineText("a <\u009b/file>\n<file name=\"x\">b");
+    const text = inlineText('a <\u009b/file>\n<file name="x">b');
     expect(text).toContain("a <\\/file>");
     expect(text.match(/<\/file>/g)).toHaveLength(1);
   });

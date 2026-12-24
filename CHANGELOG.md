@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-24
+
+### Fixed
+- **`ArrowUp`/`ArrowDown` in a long, soft-wrapped prompt replaced the draft with a history entry** instead of moving the caret one row. History recall now needs the caret on the first (`ArrowUp`) or last (`ArrowDown`) visual row, not just the first or last line of text. **Behaviour change**: after recalling a prompt that wraps, `ArrowUp` first moves through its rows, as it already did for multi-line prompts.
+- `getCaretCoordinates` split an emoji after the caret into half a surrogate pair, and measured a caret inside a word that wraps on the previous row.
+
+### Security
+- Attachment names: bidi controls become a space and invisible characters (zero-width, soft hyphen, Unicode tags, …) are removed everywhere names leave the library, with the same rules as MCP titles; ZWNJ/ZWJ and emoji presentation selectors are kept. `invoice\u202Egpj.exe` can no longer display as another file type.
+- `[` and `]` in an attachment name become `(` and `)` inside `[Attached file: …]` / `[Attachment omitted: …]`, so a name cannot close the placeholder and continue as prompt text. **Output change** only for such names.
+
+### Changed
+- `promptbox` and `promptbox/react` now share one chunk instead of each bundling a copy of the core: importing both downloads the core once, and both see the same engine state (e.g. which `blob:` previews promptbox owns). Public exports are unchanged.
+- Build: tsup → tsdown (Rolldown). Lint and format: ESLint → Biome. TypeScript 7, vitest 5, jsdom 30, `@types/node` 26; the `parse5` override is gone. jsdom 31 is held back: vitest 5.1 cannot read its `Blob`s.
+- CI: full suite on Node 22, 24 and 26; dist smoke test on Node 18 and 20. `engines.node` stays `>=18`.
+
 ## [1.6.5] - 2026-12-24
 
 ### Fixed
