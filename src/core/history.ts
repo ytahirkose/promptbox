@@ -138,20 +138,36 @@ export class PromptHistory {
     }
   }
 
-  /** Append a submitted prompt (`string` or `PromptToken[]`) and reset navigation state. */
-  add(prompt: string | readonly PromptToken[]): void {
+  /**
+   * Append a submitted prompt (`string` or `PromptToken[]`) and reset navigation state.
+   * Returns `true` when an entry was added (`false`: empty, or same as the newest entry).
+   */
+  add(prompt: string | readonly PromptToken[]): boolean {
     if (this.maxSize <= 0) {
       this.resetNavigation();
-      return;
+      return false;
     }
     const tokens = toTokenList(prompt);
-    if (serializeTokens(tokens).trim().length === 0) return;
+    if (serializeTokens(tokens).trim().length === 0) return false;
 
     const last = this.entries[this.entries.length - 1];
-    if (!areEntriesEqual(last, tokens)) {
+    const added = !areEntriesEqual(last, tokens);
+    if (added) {
       this.entries.push(tokens);
       if (this.entries.length > this.maxSize) {
         this.entries.shift();
+      }
+    }
+    this.resetNavigation();
+    return added;
+  }
+
+  /** Remove the newest entry equal to `prompt` and reset navigation state. */
+  remove(prompt: readonly PromptToken[]): void {
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      if (areEntriesEqual(this.entries[i], prompt)) {
+        this.entries.splice(i, 1);
+        break;
       }
     }
     this.resetNavigation();

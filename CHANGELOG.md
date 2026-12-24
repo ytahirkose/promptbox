@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.5] - 2026-12-24
+
+### Fixed
+- With `allowConcurrentSubmit`, a submit that failed after another one had succeeded also removed the successful prompt from the sent history. Only the failed prompt is taken out now.
+- A submit that failed after `destroy()` (e.g. the component unmounted meanwhile) leaked the `blob:` preview of the restored attachment.
+
 ## [1.6.4] - 2026-12-24
 
 ### Fixed

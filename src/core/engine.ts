@@ -296,6 +296,8 @@ export class PromptEngine {
   private deferredReleases: FileAttachment[] = [];
   private abortedWhileActive = false;
   private previewsRevoked = false;
+  /** Between `destroy()` and `resume()`. */
+  private destroyed = false;
   /** Monotonic counter bumped whenever tokens or attachments change. */
   private editVersion = 0;
 
@@ -1093,11 +1095,12 @@ export class PromptEngine {
     const shouldClear = this.options.clearOnSubmit !== false;
     const forceClear = this.options.clearOnSubmit === "always";
 
+    let recorded: readonly PromptToken[] | null = null;
     const recordHistory = () => {
       if (savedTokens.length > 0 && serializeTokens(savedTokens).trim().length > 0) {
-        this.promptHistory.add(savedTokens);
+        if (this.promptHistory.add(savedTokens)) recorded = savedTokens;
       } else if (payload.pastes.length > 0) {
-        this.promptHistory.add(payload.pastes);
+        if (this.promptHistory.add(payload.pastes)) recorded = payload.pastes;
       } else {
         this.promptHistory.resetNavigation();
       }
@@ -1108,7 +1111,12 @@ export class PromptEngine {
       this.cursor = savedCursor;
       this.attachments = savedAttachments;
       this.undoStack.restore(savedUndo);
-      this.promptHistory.restoreState(savedHistory);
+      if (this.options.allowConcurrentSubmit) {
+        // Other prompts may have been sent since: take out this one only
+        if (recorded) this.promptHistory.remove(recorded);
+      } else {
+        this.promptHistory.restoreState(savedHistory);
+      }
       this.suppressedTriggerKey = null;
       this.evaluateTrigger(true);
     };
@@ -1171,6 +1179,8 @@ export class PromptEngine {
           if (untouched) {
             restorePreSubmit();
             restored = true;
+            // Failed after an unmount: nobody else will release the restored previews
+            if (this.destroyed) this.releaseOwnPreviews();
             this.commit(true);
           } else {
             // The user typed while the submit was pending: keep their new input.
@@ -1290,6 +1300,7 @@ export class PromptEngine {
    */
   resume(): void {
     let changed = false;
+    this.destroyed = false;
     if (this.previewsRevoked) {
       this.previewsRevoked = false;
       const canCreate =
@@ -1326,6 +1337,12 @@ export class PromptEngine {
   /** Release pending async trigger searches and revoke `blob:` attachment URLs. */
   destroy(): void {
     this.abortPendingSearches();
+    this.destroyed = true;
+    this.releaseOwnPreviews();
+  }
+
+  /** Revoke the composer's previews; `resume()` recreates them from their files. */
+  private releaseOwnPreviews(): void {
     for (const att of this.attachments) {
       revokeAttachmentPreviewUrl(att);
     }
