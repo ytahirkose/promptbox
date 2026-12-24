@@ -386,31 +386,52 @@ export interface AttachmentValidationOptions {
 }
 
 /**
- * Revoke the `blob:` previews of refused attachments, except a preview that is still
- * shown: one whose attachment (same object or id) or URL is among `kept`.
+ * File attachments whose `blob:` preview promptbox itself created on the user's behalf
+ * (`engine.addFiles`, the React paste/drop handlers, `engine.resume`) and has not yet
+ * handed to the app through a submit. Their URLs are released when refused, even when
+ * the app owns preview URLs (`revokePreviewUrlsOnSubmit: false`).
+ */
+const engineOwnedAttachments = new WeakSet<object>();
+
+/** @internal */
+export function markEngineOwned(items: readonly PromptAttachment[]): void {
+  for (const item of items) engineOwnedAttachments.add(item);
+}
+
+/** @internal */
+export function releaseEngineOwnership(items: readonly PromptAttachment[]): void {
+  for (const item of items) engineOwnedAttachments.delete(item);
+}
+
+/** @internal */
+export function isEngineOwned(item: PromptAttachment): boolean {
+  return engineOwnedAttachments.has(item);
+}
+
+/**
+ * Revoke the `blob:` previews of refused attachments, except a URL that is still in use:
+ * any attachment in `kept` with the same `previewUrl` (the composer, accepted items,
+ * pending submits). `canRevoke` can further restrict revocation (caller-owned URLs).
  *
  * @internal
  */
 export function releaseRefusedPreviews(
   refused: readonly PromptAttachment[],
   kept: readonly PromptAttachment[],
+  canRevoke: (item: FileAttachment) => boolean = () => true,
 ): void {
   for (const item of refused) {
     if (!isFileAttachment(item) || !item.previewUrl) continue;
-    const shown = kept.some(
-      (att) =>
-        att === item ||
-        att.id === item.id ||
-        (isFileAttachment(att) && att.previewUrl === item.previewUrl),
-    );
-    if (!shown) revokeAttachmentPreviewUrl(item);
+    const url = item.previewUrl;
+    const shown = kept.some((att) => isFileAttachment(att) && att.previewUrl === url);
+    if (!shown && canRevoke(item)) revokeAttachmentPreviewUrl(item);
   }
 }
 
 /**
  * Validate incoming attachments against `accept`, `maxFileSize`, and `maxFiles`.
- * Rejected files have their `blob:` previews revoked unless the same attachment or
- * preview URL is in `existing` or among the accepted items.
+ * Rejected files have their `blob:` previews revoked unless the same preview URL is
+ * used by an attachment in `existing` or among the accepted items.
  */
 export function validateAttachments(
   incoming: readonly PromptAttachment[],

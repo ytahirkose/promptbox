@@ -348,7 +348,9 @@ export interface PromptBoxOptions {
    * Revoke `blob:` attachment preview URLs once a cleared submission settles
    * successfully (default: `true`). Set `false` if you keep rendering
    * `payload.attachments[i].previewUrl` after submit (you then own revocation):
-   * the engine then also leaves previews of attachments it rejects or refuses alone.
+   * the engine then also leaves previews of attachments it rejects or refuses alone,
+   * except URLs promptbox created itself (`addFiles`, React paste/drop) and never handed
+   * to the app, which are always released when refused.
    */
   revokePreviewUrlsOnSubmit?: boolean;
   /** Callback fired when prompt text or tokens change. */

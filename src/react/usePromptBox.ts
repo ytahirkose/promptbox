@@ -29,6 +29,7 @@ import { createPromptEngine } from "../core/engine.js";
 import type { PromptEngine } from "../core/engine.js";
 import {
   extractFilesFromClipboard,
+  markEngineOwned,
   shouldSkipSyntheticFilenamePaste,
 } from "../core/paste.js";
 import {
@@ -380,6 +381,8 @@ export function usePromptBox(
             });
             if (files.length > 0) {
               e.preventDefault();
+              // These preview URLs are created here, not by the app.
+              markEngineOwned(files);
               engine.addAttachments(files);
             }
           }
@@ -671,6 +674,8 @@ export function usePromptBox(
                 inferMimeType: currentOptions.inferMimeType !== false,
               });
           if (files.length > 0) {
+            // These preview URLs are created here, not by the app.
+            markEngineOwned(files);
             engine.addAttachments(files);
           }
 

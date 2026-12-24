@@ -24,6 +24,9 @@ import {
   isPasteAttachment,
   pasteAttachmentToToken,
   checkAttachments,
+  isEngineOwned,
+  markEngineOwned,
+  releaseEngineOwnership,
   releaseRefusedPreviews,
   revokeAttachmentPreviewUrl,
 } from "./paste.js";
@@ -286,6 +289,8 @@ export class PromptEngine {
   private activeItemIndex = 0;
   private suppressedTriggerKey: string | null = null;
   private pendingSubmits = 0;
+  /** Attachments of async submits that have not settled (their previews may come back). */
+  private pendingSubmitAttachments = new Set<readonly PromptAttachment[]>();
   private abortedWhileActive = false;
   private previewsRevoked = false;
   /** Monotonic counter bumped whenever tokens or attachments change. */
@@ -779,17 +784,14 @@ export class PromptEngine {
   /**
    * Validate and add file or paste attachments to the composer. Rejected items, and
    * every item while the composer is disabled or read-only, have their `blob:`
-   * previews revoked, unless that preview is still shown in the composer or
-   * `revokePreviewUrlsOnSubmit` is `false` (the caller then owns preview URLs).
+   * previews revoked, unless that URL is still used by an attachment in the composer
+   * or in a pending submit. With `revokePreviewUrlsOnSubmit: false` only URLs that
+   * promptbox created itself (`addFiles`, the React paste/drop handlers) are revoked.
    */
   addAttachments(items: readonly PromptAttachment[]): void {
-    // With `revokePreviewUrlsOnSubmit: false` the caller owns preview URLs: never revoke.
-    const releasePreviews = this.options.revokePreviewUrlsOnSubmit !== false;
     if (this.options.disabled || this.options.readOnly) {
-      // Refused items are released like rejected ones, so `blob:` previews made by
-      // `createFileAttachments` do not leak. A preview still shown in the composer
-      // (same attachment, id or URL) is kept.
-      if (releasePreviews) releaseRefusedPreviews(items, this.attachments);
+      // Refused items are released like rejected ones, so `blob:` previews do not leak.
+      this.releaseRefused(items, this.attachments);
       return;
     }
     if (items.length === 0) return;
@@ -799,12 +801,10 @@ export class PromptEngine {
       maxFileSize: this.options.maxFileSize,
       accept: this.options.accept,
     });
-    if (releasePreviews) {
-      releaseRefusedPreviews(
-        rejected.map((r) => r.file),
-        [...this.attachments, ...accepted],
-      );
-    }
+    this.releaseRefused(
+      rejected.map((r) => r.file),
+      [...this.attachments, ...accepted],
+    );
 
     if (accepted.length > 0) {
       this.attachments = [...this.attachments, ...accepted];
@@ -830,6 +830,7 @@ export class PromptEngine {
     const attachments = createFileAttachments(files, {
       inferMimeType: this.options.inferMimeType !== false,
     });
+    markEngineOwned(attachments);
     if (attachments.length > 0) this.addAttachments(attachments);
   }
 
@@ -854,6 +855,25 @@ export class PromptEngine {
 
     this.attachments = this.attachments.filter((a) => a.id !== id);
     this.commit();
+  }
+
+  /**
+   * Revoke previews of refused attachments unless the URL is still used (composer,
+   * accepted items, pending submits). With `revokePreviewUrlsOnSubmit: false` only
+   * previews promptbox created itself are revoked; app-owned URLs are left alone.
+   */
+  private releaseRefused(
+    refused: readonly PromptAttachment[],
+    kept: readonly PromptAttachment[],
+  ): void {
+    const pending: PromptAttachment[] = [];
+    for (const list of this.pendingSubmitAttachments) pending.push(...list);
+    const appOwnsPreviews = this.options.revokePreviewUrlsOnSubmit === false;
+    releaseRefusedPreviews(
+      refused,
+      [...kept, ...pending],
+      (item) => !appOwnsPreviews || isEngineOwned(item),
+    );
   }
 
   /** Undo the most recent edit, restoring deleted chips or collapsed pastes. */
@@ -1097,12 +1117,14 @@ export class PromptEngine {
 
     if (isPromiseLike(result)) {
       this.pendingSubmits++;
+      this.pendingSubmitAttachments.add(savedAttachments);
       recordHistory();
       this.commit(shouldClear);
       const clearedVersion = this.editVersion;
 
       const settleFailure = (reason: PromptSubmitFailure["reason"], error: unknown) => {
         this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
+        this.pendingSubmitAttachments.delete(savedAttachments);
         let restored = false;
         if (shouldClear && !forceClear) {
           const untouched =
@@ -1133,6 +1155,9 @@ export class PromptEngine {
             return;
           }
           this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
+          this.pendingSubmitAttachments.delete(savedAttachments);
+          // Submitted attachments now belong to the app.
+          releaseEngineOwnership(savedAttachments);
           revokeSubmittedPreviews();
           this.commit(false);
         },
@@ -1158,6 +1183,8 @@ export class PromptEngine {
     }
 
     recordHistory();
+    // Submitted attachments now belong to the app.
+    releaseEngineOwnership(savedAttachments);
     revokeSubmittedPreviews();
     this.commit(shouldClear);
     return payload;
@@ -1236,7 +1263,9 @@ export class PromptEngine {
             att.previewUrl.startsWith("blob:")
           ) {
             changed = true;
-            return { ...att, previewUrl: URL.createObjectURL(att.file) };
+            const recreated = { ...att, previewUrl: URL.createObjectURL(att.file) };
+            markEngineOwned([recreated]);
+            return recreated;
           }
           return att;
         });
