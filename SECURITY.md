@@ -6,8 +6,8 @@ Only the latest minor release (`1.x`) receives active security fixes.
 
 | Version | Supported |
 | :--- | :--- |
-| `1.7.x` (latest patch) | Yes |
-| `< 1.7` | Upgrade to latest `1.x` |
+| `1.8.x` (latest patch) | Yes |
+| `< 1.8` | Upgrade to latest `1.x` |
 
 ## Scope & Threat Model
 

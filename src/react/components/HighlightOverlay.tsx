@@ -97,6 +97,8 @@ export const PromptBoxHighlightOverlay: ForwardRefExoticComponent<
 ) {
   const ctx = usePromptBoxContext();
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const borderYRef = useRef(0);
+  const syncedTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const onTokenClickPropRef = useRef(onTokenClick);
   const onTokenHoverPropRef = useRef(onTokenHover);
   const ctxRef = useRef(ctx);
@@ -114,12 +116,39 @@ export const PromptBoxHighlightOverlay: ForwardRefExoticComponent<
     [forwardedRef],
   );
 
+  const syncScrollOnly = useCallback(() => {
+    const textarea = ctx.inputRef.current;
+    const overlay = overlayRef.current;
+    if (!textarea || !overlay) return;
+    overlay.scrollTop = textarea.scrollTop;
+    overlay.scrollLeft = textarea.scrollLeft;
+  }, [ctx.inputRef]);
+
+  const syncGeometryAndScroll = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const textarea = ctx.inputRef.current;
+    const overlay = overlayRef.current;
+    if (!textarea || !overlay) return;
+    const cs = (textarea.ownerDocument.defaultView ?? window).getComputedStyle(textarea);
+    const width = getMirrorWidth(textarea, cs);
+    if (width !== null) {
+      overlay.style.boxSizing = "border-box";
+      overlay.style.width = `${width}px`;
+    }
+    if (textarea.clientHeight > 0) {
+      overlay.style.height = `${textarea.clientHeight + borderYRef.current}px`;
+    }
+    overlay.scrollTop = textarea.scrollTop;
+    overlay.scrollLeft = textarea.scrollLeft;
+  }, [ctx.inputRef]);
+
   const syncMetricsAndScroll = useCallback(() => {
     if (typeof window === "undefined") return;
     const textarea = ctx.inputRef.current;
     const overlay = overlayRef.current;
     if (!textarea || !overlay) return;
 
+    syncedTextareaRef.current = textarea;
     const cs = (textarea.ownerDocument.defaultView ?? window).getComputedStyle(textarea);
     for (const prop of SYNCED_MIRROR_STYLES) {
       const value = cs[prop];
@@ -127,15 +156,15 @@ export const PromptBoxHighlightOverlay: ForwardRefExoticComponent<
         overlay.style[prop] = value;
       }
     }
+    borderYRef.current =
+      (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
     const width = getMirrorWidth(textarea, cs);
     if (width !== null) {
       overlay.style.boxSizing = "border-box";
       overlay.style.width = `${width}px`;
     }
     if (textarea.clientHeight > 0) {
-      const borderY =
-        (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-      overlay.style.height = `${textarea.clientHeight + borderY}px`;
+      overlay.style.height = `${textarea.clientHeight + borderYRef.current}px`;
     }
     overlay.scrollTop = textarea.scrollTop;
     overlay.scrollLeft = textarea.scrollLeft;
@@ -143,20 +172,27 @@ export const PromptBoxHighlightOverlay: ForwardRefExoticComponent<
 
   useIsomorphicLayoutEffect(() => {
     syncMetricsAndScroll();
-  }, [syncMetricsAndScroll, ctx.state.displayText, ctx.state.tokens]);
+  }, [syncMetricsAndScroll]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (syncedTextareaRef.current !== ctx.inputRef.current) {
+      syncMetricsAndScroll();
+    } else {
+      syncScrollOnly();
+    }
+  }, [ctx.inputRef, syncMetricsAndScroll, syncScrollOnly, ctx.state.displayText, ctx.state.tokens]);
 
   useEffect(() => {
     const textarea = ctx.inputRef.current;
     if (!textarea || typeof window === "undefined") return;
 
-    const onScroll = () => {
-      const overlay = overlayRef.current;
-      if (!overlay) return;
-      overlay.scrollTop = textarea.scrollTop;
-      overlay.scrollLeft = textarea.scrollLeft;
-    };
+    syncMetricsAndScroll();
+
+    const onScroll = () => syncScrollOnly();
+    const onLayout = () => syncGeometryAndScroll();
 
     textarea.addEventListener("scroll", onScroll, { passive: true });
+    textarea.addEventListener("promptbox:layout", onLayout);
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => syncMetricsAndScroll());
@@ -165,9 +201,10 @@ export const PromptBoxHighlightOverlay: ForwardRefExoticComponent<
 
     return () => {
       textarea.removeEventListener("scroll", onScroll);
+      textarea.removeEventListener("promptbox:layout", onLayout);
       resizeObserver?.disconnect();
     };
-  }, [ctx.inputRef, syncMetricsAndScroll]);
+  }, [ctx.inputRef, syncGeometryAndScroll, syncMetricsAndScroll, syncScrollOnly]);
 
   // Resolve chip clicks/hovers by hit-testing native pointer events that reach
   // the textarea (the overlay never intercepts the pointer).

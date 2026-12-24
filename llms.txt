@@ -15,6 +15,7 @@
 
 - `promptbox`: Framework-agnostic core (`createPromptEngine`, `PromptEngine`, `createWebSpeechDictation`, `isWebSpeechSupported`, `toVercelAIUIMessage`, `toVercelAIMessage`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `uploadAttachments`, `createFileAttachments`, `inferMimeTypeFromName`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences`, `sanitizeUrl`, `estimatePromptTokens`, `estimateTextTokens`, `serializeDraft`, `deserializeDraft`, `createStorageDraftAdapter`, `analyzePaste`, `detectActiveTrigger`, `fuzzyFilterItems`, `getCaretCoordinates`, `UndoStack`, `PromptHistory`, token utilities).
 - `promptbox/react`: `"use client"` React 18/19 primitives (`PromptBox`, `PromptBox.Input`, `PromptBox.HighlightOverlay`, `PromptBox.TokenPreview`, `PromptBoxTokenPreview`, `PromptBox.Trigger`, `PromptBox.Popover`, `PromptBox.Attachments`, `PromptBox.Chip`, `PromptBox.VoiceButton`, `PromptBoxVoiceButton`, `PromptBox.StopButton`, `PromptBoxStopButton`, `PromptBox.SubmitButton`, `PromptBoxSubmitButton`, `PromptBox.AttachButton`, `PromptBoxAttachButton`, `usePromptBox`, `usePromptBoxContext`).
+- `promptbox/dom2mcp`: Optional browser-agent tool integration (`registerPromptTools`).
 
 ## Key Options (`PromptBoxOptions`)
 

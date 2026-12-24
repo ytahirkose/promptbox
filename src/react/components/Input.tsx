@@ -50,6 +50,7 @@ export const PromptBoxInput: ForwardRefExoticComponent<
     const clamped = Math.min(Math.max(contentHeight, minHeight), maxHeight);
     el.style.height = `${Math.ceil(clamped)}px`;
     el.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
+    el.dispatchEvent(new Event("promptbox:layout"));
   }, [autoResize, ctx.inputRef, ctx.state.displayText, effectiveMaxRows, effectiveMinRows]);
 
   const inputProps = ctx.getInputProps({

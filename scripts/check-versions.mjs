@@ -16,6 +16,7 @@ const required = {
   "skills/promptbox/SKILL.md": [`v${version}`],
   "registry/prompt-composer.json": [`promptbox@^${version}`],
   "demo/index.html": [`promptbox@${version}`, `version: "${version}"`],
+  "SECURITY.md": [`${version.split(".").slice(0, 2).join(".")}.x`],
   "CHANGELOG.md": [`## [${version}]`],
 };
 // Any other pin of this package in these files is stale.

@@ -89,7 +89,7 @@ const anthropicBlocks = toAnthropicContentBlocks(ready); // text files -> plain-
 // Rejects javascript:, vbscript:, data:text/html, data:image/svg+xml & never mutates payload
 ```
 
-- Text attachments (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default, because OpenAI rejects `text/plain` file parts. Content is capped at `maxInlineTextChars` (100 000) with a visible truncation marker; `textAttachments: "file"` restores file parts. The wrapper is framing, not a security boundary: `</file` inside a file (any case, fullwidth, or with invisible characters) is shown as `<\/file`; HTML entities are left alone, and file content stays untrusted input.
+- Text attachments (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are decoded and sent as text (`<file name="…">…</file>`) by default so OpenAI accepts them (capped at `maxInlineTextChars`, default 100 000; `textAttachments: "file"` restores file parts). The `<file>` wrapper is framing, not a security boundary — see [`SECURITY.md`](https://github.com/ytahirkose/promptbox/blob/main/SECURITY.md).
 - AI SDK 7 deprecated the `image` content part: pass `imagePart: "file"` to `toVercelAIMessage` to emit `{ type: "file", mediaType: "image/png" }` instead.
 - Prefer hosted URLs over base64? `await uploadAttachments(payload, (att) => uploadToYourStorage(att.file))` stores the returned `https:` URL in `meta.url`, which every serializer sends.
 
@@ -106,7 +106,7 @@ const triggers = [
 const { prompts, resources } = getMcpReferences(payload); // -> prompts/get, resources/read
 ```
 
-Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control and bidi characters become spaces, Unicode tag characters and other default-ignorable characters are removed (ZWNJ/ZWJ and U+FE0E/FE0F are kept in titles and descriptions), and lengths are capped; names/URIs containing any default-ignorable character, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
+Structural types only (no MCP SDK dependency). Untrusted MCP names, titles, descriptions, and URIs are sanitized and length-capped — see [`SECURITY.md`](https://github.com/ytahirkose/promptbox/blob/main/SECURITY.md). On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
 
 ### Let a browser agent use the composer (dom2mcp)
 
@@ -123,7 +123,7 @@ The agent can read and extend the draft and insert the references your app offer
 
 ## Comparison
 
-| Capability | `promptbox` v1.6 | `assistant-ui` | Vercel AI Elements | `prompt-area` | TipTap / Lexical |
+| Capability | `promptbox` | `assistant-ui` | Vercel AI Elements | `prompt-area` | TipTap / Lexical |
 | --- | --- | --- | --- | --- | --- |
 | Runtime dependencies | **0** | Multiple | Radix / shadcn / UI deps | 0 | Heavy editor tree |
 | Bundle size (min+gzip) | **~23 KB core / ~27.2 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
@@ -144,16 +144,10 @@ The agent can read and extend the draft and insert the references your app offer
 
 ## Highlights
 
-- **Linear Token Stream & Hit-Testable Chips**: Inline `@mentions`, `/commands`, boundary-safe trigger matching (`user@example.com` never falsely triggers), plus clickable/hoverable inline token `<span>` chips (`<PromptBox.TokenPreview />`).
-- **Metric-Synced `HighlightOverlay`**: Zero-ghosting translucent pill highlights synced to `<textarea>` typography and scroll (`pointer-events: none`; chip clicks hit-tested from the textarea so selection is never blocked).
-- **Smart Paste-Collapse**: Auto-collapses 12+ line `JSON`, `Code`, or `Log` pastes into tray chips (Preview / Expand / Remove) or inline tokens while expanding full content in `payload.text`.
-- **Zero-Dep Voice Dictation**: `createWebSpeechDictation`, `DictationAdapter`, and SSR hydration-safe `<PromptBox.VoiceButton />` with interim transcript preview, non-clobbering undoable caret insertion, and automatic listener cleanup.
-- **AI SDK Multimodal Serializers**: `toVercelAIUIMessage` (for `useChat().sendMessage`), `toVercelAIMessage` (typed as an AI SDK `ModelMessage`), `toOpenAIContentParts` (Chat Completions), `toOpenAIResponsesContent` (Responses API), and `toAnthropicContentBlocks`, plus `readAttachmentsAsDataUrls` / `uploadAttachments`, bounded text-file inlining, strict protocol/MIME URL allowlisting (`sanitizeUrl`) and zero input mutation.
-- **MCP-ready triggers**: `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, and `getMcpReferences` turn MCP prompts into `/commands` and resources into `@mentions`.
-- **Send / Stop / Attach Controls**: `<PromptBox.SubmitButton />` (disabled via `state.canSubmit`, turns into Stop while streaming, refocuses the input), `<PromptBox.AttachButton />` file picker (`addFiles()`), `submitMode` (`"enter" | "mod-enter" | "none"`), `newlineOnTouchEnter`, `pasteFilesWithText`, extension-based MIME inference, `isStreaming` / `onStop`, `Escape`-to-stop, and `<PromptBox.StopButton hideWhenIdle />`.
-- **Sent-Prompt History**: Shell-style `ArrowUp`/`ArrowDown` recall (`maxSentHistory`, `recallPreviousPrompt`, `recallNextPrompt`, `getSentHistory`) preserving unsent drafts and structured tokens without breaking multiline editing or IME.
-- **Token Budget & Rich Draft Persistence**: Zero-dep `estimateTextTokens`, `estimatePromptTokens`, `serializeDraft` / `deserializeDraft` (prototype-pollution safe), and `createStorageDraftAdapter`.
-- **Production Reliability**: Text typed while an async `onSubmit` is pending is never wiped. Failed async `onSubmit` rollback with `onSubmitError`, validated file/image drops with `blob:` cleanup & safe `previewUrl` allowlisting, iframe `ownerDocument` support, React 18/19 `<StrictMode>` + SSR safe.
+- **Atomic tokens & `HighlightOverlay`**: Inline `@mentions`, `/commands`, and collapsed pastes backed by a linear token stream and a native `<textarea>` with hit-testable chips (`TokenPreview`).
+- **Smart paste-collapse & file attachments**: Auto-collapses long JSON/code/log pastes (`tray` or `inline`), validates dropped/picked files, and handles `blob:` cleanup.
+- **Voice, streaming & history**: Zero-dep Web Speech dictation (`VoiceButton`), `SubmitButton` / `StopButton` with `Escape`-to-stop, IME/CJK safety, async submit rollback, and shell-style `ArrowUp`/`ArrowDown` history.
+- **LLM & MCP integration**: Multimodal serializers (Vercel AI SDK, OpenAI Chat/Responses, Anthropic), MCP prompts/resources triggers, `promptbox/dom2mcp` bridge, token budgeting, and safe draft persistence.
 
 ---
 

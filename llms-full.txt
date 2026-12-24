@@ -16,6 +16,7 @@ npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-com
 Package exports:
 - `"promptbox"` -> `./dist/index.js` (ESM), `./dist/index.cjs` (CJS), `./dist/index.d.ts`, `./dist/index.d.cts`
 - `"promptbox/react"` -> `./dist/react.js` (ESM, `"use client";`), `./dist/react.cjs` (CJS, `"use client";`), `./dist/react.d.ts`, `./dist/react.d.cts`
+- `"promptbox/dom2mcp"` -> `./dist/dom2mcp.js` (ESM), `./dist/dom2mcp.cjs` (CJS), `./dist/dom2mcp.d.ts`, `./dist/dom2mcp.d.cts` (`registerPromptTools`)
 - `"promptbox/llms.txt"` -> `./llms.txt`, `"promptbox/llms-full.txt"` -> `./llms-full.txt`
 - `"promptbox/package.json"` -> `./package.json`
 
@@ -32,7 +33,7 @@ Package exports:
 - `TokenPreviewRect`, `ActivePreviewToken`, `TokenCursor`
 
 ### Attachments (`PromptAttachment`)
-- `FileAttachment`: `{ id: string; kind?: "file"; name: string; type: string; size: number; file?: File; previewUrl?: string; dataUrl?: string; meta?: Record<string, unknown> }` (`dataUrl` is filled by `readAttachmentsAsDataUrls` and preferred by serializers; `meta.url` is filled by `uploadAttachments`; serializer URL order: `resolveAttachmentUrl` -> `dataUrl` -> `previewUrl` -> `meta.url`, skipping `blob:` URLs unless `allowBlobUrls`)
+- `FileAttachment`: `{ id: string; kind?: "file"; name: string; type: string; size: number; file?: File; previewUrl?: string; dataUrl?: string; meta?: Record<string, unknown> }` (`dataUrl` is filled by `readAttachmentsAsDataUrls` and preferred by serializers; `meta.url` is filled by `uploadAttachments`; serializer URL order: `resolveAttachmentUrl` -> `dataUrl` -> hosted `meta.url` (beats `blob:` `previewUrl`) -> `previewUrl`, skipping `blob:` URLs unless `allowBlobUrls`)
 - `PasteAttachment`: `{ id: string; kind: "paste"; label: string; lineCount: number; charCount: number; pasteKind: PasteKind; content: string }`
 - `RejectedFile`: `{ file: FileAttachment; reason: "maxFiles" | "maxFileSize" | "accept"; message: string }`
 

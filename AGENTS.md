@@ -35,8 +35,7 @@ Use `promptbox` whenever building an AI chat input, LLM command bar, copilot com
 ## Commands & Invariants
 
 ```bash
-npm run typecheck   # tsc --noEmit (strict, ES2022 + DOM)
-npm run typecheck:types # type-tests/: documented snippets vs real `ai` / `@ai-sdk/react` types (devDependencies only)
+npm run typecheck   # tsc --noEmit (strict, ES2022 + DOM) and type-tests/ vs real `ai` / `@ai-sdk/react` types
 npm run lint        # biome check (lint, format and import order; `npm run format` applies fixes)
 npm test            # vitest run (happy-dom; `*.browser.test.*` in the installed Chrome)
 npm run build       # tsdown (ESM + CJS + .d.ts + .d.cts + "use client" banner)
