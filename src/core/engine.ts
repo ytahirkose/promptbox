@@ -3,6 +3,7 @@ import type {
   MentionToken,
   PasteAttachment,
   PasteToken,
+  FileAttachment,
   PromptAttachment,
   PromptBoxOptions,
   PromptEngineState,
@@ -291,6 +292,8 @@ export class PromptEngine {
   private pendingSubmits = 0;
   /** Attachments of async submits that have not settled (their previews may come back). */
   private pendingSubmitAttachments = new Set<readonly PromptAttachment[]>();
+  /** Removed from the composer while a pending submit's payload still used their preview URL */
+  private deferredReleases: FileAttachment[] = [];
   private abortedWhileActive = false;
   private previewsRevoked = false;
   /** Monotonic counter bumped whenever tokens or attachments change. */
@@ -850,15 +853,44 @@ export class PromptEngine {
     if (isPasteAttachment(target)) {
       this.pushUndoSnapshot();
     } else {
-      // A pending submit's payload may still use the URL; the app then owns its release.
-      releaseRefusedPreviews(
+      this.releaseRemoved(
         [target],
-        [...this.attachments.filter((a) => a.id !== id), ...this.pendingAttachments()],
+        this.attachments.filter((a) => a.id !== id),
       );
     }
 
     this.attachments = this.attachments.filter((a) => a.id !== id);
     this.commit();
+  }
+
+  /**
+   * Revoke previews of attachments taken out of the composer. A URL that a pending submit's
+   * payload still uses is released when that submit succeeds (`releaseDeferred`).
+   */
+  private releaseRemoved(
+    removed: readonly PromptAttachment[],
+    kept: readonly PromptAttachment[],
+  ): void {
+    const pending = this.pendingAttachments();
+    releaseRefusedPreviews(removed, [...kept, ...pending]);
+    if (pending.length > 0) this.deferredReleases.push(...removed.filter(isFileAttachment));
+  }
+
+  /** After a submit settled: release what `releaseRemoved` deferred for it. */
+  private releaseDeferred(succeeded: boolean): void {
+    if (this.deferredReleases.length === 0) return;
+    const pending = this.pendingAttachments();
+    const settled: FileAttachment[] = [];
+    const waiting: FileAttachment[] = [];
+    for (const item of this.deferredReleases) {
+      const used = pending.some((p) => isFileAttachment(p) && p.previewUrl === item.previewUrl);
+      (used ? waiting : settled).push(item);
+    }
+    this.deferredReleases = waiting;
+    // After a failure, or when the app owns preview URLs, the payload's URLs are left to the app.
+    if (succeeded && this.options.revokePreviewUrlsOnSubmit !== false) {
+      releaseRefusedPreviews(settled, this.attachments);
+    }
   }
 
   /** Attachments of every submit that has not settled yet. */
@@ -977,9 +1009,7 @@ export class PromptEngine {
     this.tokens = [];
     this.cursor = { tokenIndex: 0, offset: 0 };
     if (options?.clearAttachments) {
-      for (const att of this.attachments) {
-        revokeAttachmentPreviewUrl(att);
-      }
+      this.releaseRemoved(this.attachments, []);
       this.attachments = [];
     }
     this.suppressedTriggerKey = null;
@@ -1153,6 +1183,7 @@ export class PromptEngine {
           }
           this.commit(false);
         }
+        this.releaseDeferred(false);
         reportFailure({ reason, error, payload, restored });
       };
 
@@ -1167,6 +1198,7 @@ export class PromptEngine {
           // Submitted attachments now belong to the app.
           releaseEngineOwnership(savedAttachments);
           revokeSubmittedPreviews();
+          this.releaseDeferred(true);
           this.commit(false);
         },
         (error: unknown) => {

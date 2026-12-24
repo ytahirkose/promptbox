@@ -79,6 +79,27 @@ describe("1.6.4: preview URLs that are still used are never revoked", () => {
     expect(revoke).not.toHaveBeenCalled();
     settle.resolve();
     await flush();
+    expect(revoke.mock.calls).toEqual([["blob:mock-1"]]); // released once the submit is done
+  });
+
+  it("clearOnSubmit: false, app-owned: a removed preview stays with the app", async () => {
+    const { engine, payload, settle } = pendingSubmit({ clearOnSubmit: false, revokePreviewUrlsOnSubmit: false });
+    engine.removeAttachment(payload.attachments[0]!.id);
+    settle.resolve();
+    await flush();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("clear({ clearAttachments }) while pending: a restored prompt keeps its thumbnail", async () => {
+    const { engine, payload, settle } = pendingSubmit();
+    engine.addAttachments(payload.attachments);
+    engine.clear({ clearAttachments: true });
+    settle.reject(new Error("offline"));
+    await flush();
+    expect(engine.getSnapshot().attachments).toHaveLength(1);
+    expect(revoke).not.toHaveBeenCalled();
+    engine.clear({ clearAttachments: true });
+    expect(revoke.mock.calls).toEqual([["blob:mock-1"]]);
   });
 
   it("previews are still released: normal submit, plain removal", async () => {

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A preview still shown in the composer could be revoked when a submit succeeded.** Re-adding a copy of a submitted attachment while an async submit was pending broke its thumbnail; previews are now compared by URL, not by object.
-- **Removing an attachment during a pending submit** (`clearOnSubmit: false`) revoked a `previewUrl` the pending payload still used. The URL is then left to the app (`revokeAttachmentPreviewUrl()`).
+- **`removeAttachment()` and `clear({ clearAttachments: true })` during a pending submit** revoked a `previewUrl` the pending payload still used (and a failed submit then restored a broken thumbnail). The URL is now released when that submit succeeds; after a failed submit, or with `revokePreviewUrlsOnSubmit: false`, it belongs to the app, like the rest of the payload.
 - With `revokePreviewUrlsOnSubmit: false`, attachments of a failed submit that was not restored (the user had typed something new, or `clearOnSubmit: "always"`) belong to the app, as 1.6.3 documents for submitted payloads. Re-adding them past `maxFiles` revoked their previews.
 
 ## [1.6.3] - 2026-12-23
