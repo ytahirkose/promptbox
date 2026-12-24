@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-25
+
+### Changed
+- Split `HighlightOverlay` scroll and layout synchronization so keystrokes do not re-read `getComputedStyle`, while syncing metrics reliably once sibling refs mount.
+- Added `--ignore-scripts` to `deploy-demo.yml`, aligned `SECURITY.md` version range with `scripts/check-versions.mjs`, and refreshed `README.md`, `AGENTS.md`, `llms.txt`, and `llms-full.txt`.
+
 ## [1.8.1] - 2026-12-25
 
 ### Fixed

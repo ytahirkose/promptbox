@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.8.1** — zero-dependency headless AI prompt composer (`~23 KB` min+gzip core / `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Complete guide for **`promptbox` v1.8.2** — zero-dependency headless AI prompt composer (`~23 KB` min+gzip core / `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**

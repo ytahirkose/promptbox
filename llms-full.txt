@@ -1,4 +1,4 @@
-# promptbox v1.8.1 — Complete Reference
+# promptbox v1.8.2 — Complete Reference
 
 > Zero-dependency headless AI prompt composer (`~23 KB` min+gzip core; `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, tree-shakeable).
 
