@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.7.1** — zero-dependency headless AI prompt composer (`~22.1 KB` min+gzip core / `~26.0 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Complete guide for **`promptbox` v1.8.0** — zero-dependency headless AI prompt composer (`~22.6 KB` min+gzip core / `~26.5 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.7.1** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~22.1 KB core / ~26.0 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~22.6 KB core / ~26.5 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
@@ -376,3 +376,44 @@ const { prompts, resources } = getMcpReferences(payload);
 - Names, titles and descriptions come from MCP servers and are untrusted: control and bidi characters become spaces, Unicode tag characters (U+E0000–E007F) and other default-ignorable code points (zero-width space, soft hyphen, fillers, …) are removed, except ZWNJ/ZWJ and U+FE0E/U+FE0F, which are kept in titles and descriptions, whitespace is collapsed, and lengths are capped (`maxLabelLength` 80, `maxDescriptionLength` 200; at most 64 arguments per prompt). Items with invalid names/URIs (empty, whitespace, control/bidi/default-ignorable characters, URIs without a scheme, `javascript:`/`vbscript:`/`data:` URIs) are skipped. promptbox renders them as text, never HTML, and never fetches resource URIs; do not turn a resource URI into a link in a custom `renderToken` without `sanitizeUrl`.
 - `getMcpReferences()` returns client-submitted data as is: on the server, re-validate `server`, `name`/`uri` and arguments against your own `listPrompts()` / `listResources()` results before calling `prompts/get` / `resources/read`.
 - Prompt items insert `/name` commands; resource items insert `@uri` mentions (the chip shows the title/name).
+
+---
+
+## Recipe: let a browser agent use the composer (dom2mcp)
+
+```tsx
+import { AgentGuard, AgentProvider, useAgentBridge } from "dom2mcp/react"; // npm install dom2mcp
+import { registerPromptTools } from "promptbox/dom2mcp";
+import { PromptBox, usePromptBoxContext } from "promptbox/react";
+import { useEffect } from "react";
+
+function AgentTools() {
+  const bridge = useAgentBridge();
+  const { engine } = usePromptBoxContext();
+  useEffect(() => registerPromptTools(bridge, engine), [bridge, engine]);
+  return null;
+}
+
+<AgentProvider>
+  <PromptBox onSubmit={send}>
+    <AgentTools />
+    <PromptBox.Input aria-label="Prompt" />
+  </PromptBox>
+  <AgentGuard /> {/* asks the user before anything is sent */}
+</AgentProvider>;
+```
+
+| Tool | What it does | Approval |
+| --- | --- | --- |
+| `prompt_read` | Draft text, attachment names, available triggers | No |
+| `prompt_write` | Appends text, or replaces the draft (undoable) | No |
+| `prompt_find_references` | Searches the items of a trigger | No |
+| `prompt_add_reference` | Adds one of those items as a chip | No |
+| `prompt_submit` | Sends the draft | Always |
+
+- `prompt_submit` gets the draft text as an argument, so the approval shows what will be sent. If the draft or the number of attachments changed in the meantime, nothing is sent.
+- The agent can read the user's unsent draft, but not the contents of files and collapsed pastes. Use `tools: ["write"]` to register only some tools.
+- Two composers on one page: give each its own `name` (`registerPromptTools(bridge, engine, { name: "reply" })`).
+- While the user composes text with an IME, write calls fail with a message to try again.
+
+`examples/agent-composer` is a complete app. It also shows layout checks with [layout-scan](https://www.npmjs.com/package/layout-scan).

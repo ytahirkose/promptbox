@@ -57,6 +57,10 @@ jobs:
       - name: Dist smoke (ESM + CJS + SSR)
         run: npm run smoke
 
+      - name: Example app in Chrome (dom2mcp + layout-scan)
+        if: matrix.node-version == 24
+        run: npm run check:example
+
       - name: Bundle size
         run: npm run size
 

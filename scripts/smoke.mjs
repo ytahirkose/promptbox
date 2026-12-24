@@ -10,6 +10,8 @@ const esm = await import("promptbox");
 const esmReact = await import("promptbox/react");
 const cjs = require("promptbox");
 const cjsReact = require("promptbox/react");
+const esmAgent = await import("promptbox/dom2mcp");
+const cjsAgent = require("promptbox/dom2mcp");
 
 for (const [name, mod] of [
   ["esm", esm],
@@ -40,6 +42,15 @@ for (const [name, mod] of [
   assert.equal(typeof mod.PromptBox, "object", `${name}: PromptBox`);
   assert.equal(typeof mod.usePromptBox, "function", `${name}: usePromptBox`);
   assert.equal(typeof mod.PromptBox.SubmitButton, "object", `${name}: SubmitButton`);
+}
+
+for (const { registerPromptTools } of [esmAgent, cjsAgent]) {
+  const names = [];
+  const bridge = { registerTool: (tool) => names.push(tool.name) && (() => names.pop()) };
+  const unregister = registerPromptTools(bridge, esm.createPromptEngine());
+  assert.ok(names.includes("prompt_submit"));
+  unregister();
+  assert.equal(names.length, 0);
 }
 
 // React Server Components: the directive must be the very first bytes.

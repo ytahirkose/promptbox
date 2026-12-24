@@ -304,6 +304,8 @@ export class PromptEngine {
   private lastTextEditTime = 0;
   private snapshot: PromptEngineState;
 
+  private composing = false;
+
   constructor(options: PromptBoxOptions = {}) {
     this.options = { ...options };
     this.undoStack = new UndoStack<EditorSnapshot>(options.maxUndoStack ?? 100);
@@ -447,6 +449,19 @@ export class PromptEngine {
     this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
+  }
+
+  /**
+   * Whether the user is composing text with an input method (IME). Changing the text from
+   * outside now would corrupt the composition.
+   */
+  isComposing(): boolean {
+    return this.composing;
+  }
+
+  /** Called by the UI binding when a composition starts or ends (`usePromptBox` does this). */
+  setComposing(composing: boolean): void {
+    this.composing = composing;
   }
 
   /** Move cursor to a UTF-16 character offset in display text. */

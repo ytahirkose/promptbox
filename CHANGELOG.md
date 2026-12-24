@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-25
+
+### Added
+- **`promptbox/dom2mcp`**: `registerPromptTools(bridge, engine)` lets a browser agent use the composer through [dom2mcp](https://www.npmjs.com/package/dom2mcp). The agent can read and extend the draft and insert the `@` / `/` items the app offers. Sending always needs the user's approval, and only the approved text is sent. The entry point has no dependency (2.1 KB gzip); the other bundles grow by about 0.4 KB.
+- `engine.isComposing()` and `engine.setComposing()`: whether the user is composing text with an IME. `usePromptBox` keeps it up to date.
+- `examples/agent-composer` uses promptbox, dom2mcp and layout-scan together; CI drives it in a real browser (`npm run check:example`).
+
+### Fixed
+- Text added at the end from outside (dictation, an agent) dropped the user's selection in the input.
+- The default suggestion list joined label and description ("engine.tsState engine"), also for screen readers.
+
 ## [1.7.1] - 2026-12-24
 
 ### Fixed

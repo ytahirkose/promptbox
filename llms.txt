@@ -1,6 +1,6 @@
-# promptbox (v1.7.1)
+# promptbox (v1.8.0)
 
-> Zero-dependency headless AI prompt composer (~22.1 KB min+gzip core / ~26.0 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
+> Zero-dependency headless AI prompt composer (~22.6 KB min+gzip core / ~26.5 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -45,7 +45,7 @@
 
 - `canSubmit` (disabled/readOnly/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
 
-## Quick React Example (v1.7.1, Vercel AI SDK `useChat`)
+## Quick React Example (v1.8.0, Vercel AI SDK `useChat`)
 
 ```tsx
 import { useChat } from "@ai-sdk/react";
@@ -110,6 +110,11 @@ const triggers = [
 ];
 const { prompts, resources } = getMcpReferences(payload); // server: prompts/get + resources/read
 ```
+
+## Browser agents (dom2mcp)
+
+- `registerPromptTools(bridge, engine, { name?: "prompt", tools?: ("read"|"write"|"find_references"|"add_reference"|"submit")[] })` from `promptbox/dom2mcp`; returns an unregister function. `bridge` is a dom2mcp `AgentBridge`.
+- `prompt_submit` always needs the user's approval (render `<AgentGuard />` from `dom2mcp/react`) and sends only the text passed as `text`.
 
 ## Voice Dictation (Headless)
 

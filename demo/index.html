@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>promptbox v1.7.1 — Live React 19 AI Prompt Playground</title>
+    <title>promptbox v1.8.0 — Live React 19 AI Prompt Playground</title>
     <link rel="alternate" type="text/plain" title="llms.txt" href="./llms.txt" />
     <script type="importmap">
       {
@@ -11,6 +11,8 @@
           "react": "https://esm.sh/react@19.3.1",
           "react/jsx-runtime": "https://esm.sh/react@19.3.1/jsx-runtime",
           "react-dom": "https://esm.sh/react-dom@19.3.1",
+          "dom2mcp/react": "https://esm.sh/dom2mcp@2.0.1/react?external=react,react-dom",
+          "layout-scan": "https://esm.sh/layout-scan@1.7.2",
           "react-dom/client": "https://esm.sh/react-dom@19.3.1/client"
         }
       }
@@ -122,6 +124,19 @@
         padding: 4px 9px;
         font-size: 11px;
         border-radius: 7px;
+      }
+      .btn,
+      .tray button {
+        min-width: 24px;
+        min-height: 24px;
+      }
+      /* Comfortable touch targets on phones, checked with layout-scan. */
+      @media (max-width: 767px) {
+        .btn,
+        .tray button {
+          min-width: 44px;
+          min-height: 44px;
+        }
       }
       .btn-primary {
         background: #eef2ff;
@@ -469,7 +484,7 @@
         <div>
           <div class="brand">
             <h1>promptbox Playground</h1>
-            <span class="badge">v1.7.1 · Zero-Dep</span>
+            <span class="badge">v1.8.0 · Zero-Dep</span>
             <span class="status-badge" data-mode="fallback">Pure Engine Fallback</span>
           </div>
           <p class="subtitle">
@@ -478,7 +493,7 @@
         </div>
         <div class="toolbar">
           <button id="fbSample" class="btn" type="button">Sample Prompt</button>
-          <button id="fbPasteJson" class="btn" type="button">Paste 80-Line JSON</button>
+          <button id="fbPasteJson" class="btn" type="button">Paste Long JSON</button>
           <button id="fbToggleMode" class="btn" type="button">Paste Mode: tray</button>
           <button id="fbClear" class="btn" type="button">Clear</button>
         </div>
@@ -648,12 +663,12 @@
           importFirst([
             "./dist/index.js",
             "../dist/index.js",
-            "https://esm.sh/promptbox@1.7.1",
+            "https://esm.sh/promptbox@1.8.0",
           ]),
           importFirst([
             "./dist/react.js",
             "../dist/react.js",
-            "https://esm.sh/promptbox@1.7.1/react?external=react,react-dom",
+            "https://esm.sh/promptbox@1.8.0/react?external=react,react-dom",
           ]),
         ]);
 
@@ -694,6 +709,38 @@
         const MCP_COMMAND_ITEMS = mcpPromptsToTriggerItems(MCP_PROMPTS, { server: "demo-github" });
         const MCP_RESOURCE_ITEMS = mcpResourcesToTriggerItems(MCP_RESOURCES, { server: "demo-github" });
         const { PromptBox } = reactPkg;
+
+        // Optional: the playground works without these two.
+        const agent = await Promise.all([
+          import("dom2mcp/react"),
+          importFirst(["./dist/dom2mcp.js", "../dist/dom2mcp.js"]),
+        ]).catch(() => null);
+        const { AgentProvider = React.Fragment, AgentGuard, useAgentBridge } = agent?.[0] ?? {};
+
+        /** Lets the page's agent use the composer; the buttons play the part of that agent. */
+        function AgentButtons({ engine }) {
+          const bridge = useAgentBridge();
+          useEffect(() => agent[1].registerPromptTools(bridge, engine), [bridge, engine]);
+          const agentWrites = () =>
+            bridge.callTool("prompt_write", { text: "and list the risky changes." });
+          const agentSends = async () => {
+            const { data } = await bridge.callTool("prompt_read");
+            await bridge.callTool("prompt_submit", {
+              text: data.text,
+              attachments: data.attachments.length,
+            });
+          };
+          return h(
+            React.Fragment,
+            null,
+            h("button", { type: "button", className: "btn", onClick: agentWrites }, "Agent: write"),
+            h("button", { type: "button", className: "btn", onClick: agentSends }, "Agent: send…"),
+            h(AgentGuard),
+          );
+        }
+
+        const startLayoutCheck = () =>
+          import("layout-scan").then(({ startLayoutScan }) => startLayoutScan()).catch(() => {});
 
         function JsonCard({ title, data }) {
           const preRef = useRef(null);
@@ -794,7 +841,7 @@
             const sample = JSON.stringify(
               {
                 service: "promptbox-api",
-                version: "1.7.1",
+                version: "1.8.0",
                 records: Array.from({ length: 18 }, (_, i) => ({
                   id: i + 1,
                   token: `@file_${i}.ts`,
@@ -884,7 +931,7 @@
                       "div",
                       { className: "brand" },
                       h("h1", null, "promptbox Playground"),
-                      h("span", { className: "badge" }, "v1.7.1 · Zero-Dep"),
+                      h("span", { className: "badge" }, "v1.8.0 · Zero-Dep"),
                       h(
                         "span",
                         { className: "status-badge", "data-mode": "react" },
@@ -916,7 +963,7 @@
                     h(
                       "button",
                       { type: "button", className: "btn", onClick: () => pasteJsonSample(ctx) },
-                      "Paste 80-Line JSON",
+                      "Paste Long JSON",
                     ),
                     h(
                       "button",
@@ -931,6 +978,12 @@
                         onClick: () => setPasteMode((m) => (m === "tray" ? "inline" : "tray")),
                       },
                       `Paste Mode: ${pasteMode}`,
+                    ),
+                    agent && h(AgentButtons, { engine: ctx.engine }),
+                    h(
+                      "button",
+                      { type: "button", className: "btn", onClick: startLayoutCheck },
+                      "Check layout",
                     ),
                     h(
                       "button",
@@ -1095,7 +1148,7 @@
 
         const rootEl = document.getElementById("reactRoot");
         document.getElementById("fallbackShell")?.remove();
-        ReactDOMClient.createRoot(rootEl).render(h(PlaygroundApp));
+        ReactDOMClient.createRoot(rootEl).render(h(AgentProvider, null, h(PlaygroundApp)));
       }
 
       async function mountPureEngineFallback(reason) {

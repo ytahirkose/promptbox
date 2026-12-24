@@ -1,6 +1,6 @@
 # promptbox
 
-Zero-dependency headless AI prompt composer (~22.1 KB core / ~26.0 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
+Zero-dependency headless AI prompt composer (~22.6 KB core / ~26.5 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
@@ -22,7 +22,7 @@ AI coding agents: [`llms.txt`](https://ytahirkose.github.io/promptbox/llms.txt) 
 
 ---
 
-## Quick Start (v1.7.1) — with Vercel AI SDK `useChat`
+## Quick Start (v1.8.0) — with Vercel AI SDK `useChat`
 
 ```tsx
 "use client";
@@ -107,6 +107,17 @@ const { prompts, resources } = getMcpReferences(payload); // -> prompts/get, res
 
 Structural types only (no MCP SDK dependency). Names and descriptions from MCP servers are treated as untrusted text: control and bidi characters become spaces, Unicode tag characters and other default-ignorable characters are removed (ZWNJ/ZWJ and U+FE0E/FE0F are kept in titles and descriptions), and lengths are capped; names/URIs containing any default-ignorable character, scheme-less URIs and `javascript:`/`vbscript:`/`data:` URIs are skipped. On the server, re-validate `getMcpReferences()` results against your own MCP lists before calling the server.
 
+### Let a browser agent use the composer (dom2mcp)
+
+```tsx
+import { registerPromptTools } from "promptbox/dom2mcp";
+
+// `bridge` comes from dom2mcp (`useAgentBridge()` or `createAgentBridge()`)
+useEffect(() => registerPromptTools(bridge, engine), [bridge, engine]);
+```
+
+The agent can read and extend the draft and insert the references your app offers. Sending always waits for the user's approval. [Recipe](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md#recipe-let-a-browser-agent-use-the-composer-dom2mcp).
+
 ---
 
 ## Comparison
@@ -114,7 +125,7 @@ Structural types only (no MCP SDK dependency). Names and descriptions from MCP s
 | Capability | `promptbox` v1.6 | `assistant-ui` | Vercel AI Elements | `prompt-area` | TipTap / Lexical |
 | --- | --- | --- | --- | --- | --- |
 | Runtime dependencies | **0** | Multiple | Radix / shadcn / UI deps | 0 | Heavy editor tree |
-| Bundle size (min+gzip) | **~22.1 KB core / ~26.0 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
+| Bundle size (min+gzip) | **~22.6 KB core / ~26.5 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
 | Framework-agnostic engine | **Yes (`promptbox`)** | React-centric | React / Next.js | React | Partially headless |
 | Inline `@mentions` / `/commands` | **Yes (boundary-safe linear tokens)** | Via extensions/adapters | DIY (open PR) | Yes (rich-text chips) | Plugin setup |
 | Smart Paste-Collapse (`tray` & `inline`) | **Built-in (`JSON`/`Code`/`Log`)** | No | No (open PR) | — | Custom plugin |
@@ -156,6 +167,7 @@ Structural types only (no MCP SDK dependency). Names and descriptions from MCP s
 | `toVercelAIUIMessage` / `toVercelAIMessage` / `toOpenAIContentParts` / `toOpenAIResponsesContent` / `toAnthropicContentBlocks` | `promptbox` | Immutable, URL-allowlisted multimodal payload serializers |
 | `readAttachmentsAsDataUrls` / `uploadAttachments` / `createFileAttachments` / `inferMimeTypeFromName` | `promptbox` | Inline `File` bytes as `data:` URLs or upload them to hosted URLs; convert `FileList` to attachments |
 | `mcpPromptsToTriggerItems` / `mcpResourcesToTriggerItems` / `getMcpReferences` | `promptbox` | MCP prompts as `/commands`, resources as `@mentions` |
+| `registerPromptTools(bridge, engine)` | `promptbox/dom2mcp` | Agent tools for the composer, sending only with approval |
 | `sanitizeUrl` | `promptbox` | Explicit allowlist URL validator rejecting `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml` |
 | `estimatePromptTokens` / `serializeDraft` / `createStorageDraftAdapter` | `promptbox` | Token/character budget estimation and versioned rich-token draft persistence |
 | `getCaretCoordinates` / `analyzePaste` | `promptbox` | Caret pixel coordinates, paste classification, and token/trigger utilities |

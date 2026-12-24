@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>promptbox + dom2mcp + layout-scan</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #111827; background: #f8fafc; }
+      main { max-width: 640px; margin: 0 auto; padding: 24px 16px; }
+      h1 { font-size: 1.25rem; }
+      button { min-width: 44px; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #111827; font: inherit; }
+      button:disabled { opacity: 0.5; }
+      .composer { position: relative; padding: 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; }
+      .editor { position: relative; }
+      .text { width: 100%; padding: 8px; border: 0; font: inherit; line-height: 1.5; }
+      .input { position: relative; display: block; background: transparent; resize: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .popover { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 8px 24px rgb(15 23 42 / 0.15); }
+      .popover button { display: block; width: 100%; border: 0; text-align: left; }
+      .popover [aria-selected="true"] { background: #e0e7ff; }
+      .popover button span + span { color: #475569; }
+      li { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

@@ -838,8 +838,14 @@ const PromptBoxPopover = forwardRef<HTMLDivElement, PromptBoxPopoverProps>(
     } else {
       body = triggerItems.map((item, idx) => (
         <button key={item.id} {...getOptionProps(item, idx)}>
+          {/* The space keeps label and description apart, also in the accessible name. */}
           <span>{item.label}</span>
-          {item.description ? <span>{item.description}</span> : null}
+          {item.description ? (
+            <>
+              {" "}
+              <span>{item.description}</span>
+            </>
+          ) : null}
         </button>
       ));
     }

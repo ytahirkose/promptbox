@@ -1,6 +1,6 @@
-# promptbox v1.7.1 — Complete Reference
+# promptbox v1.8.0 — Complete Reference
 
-> Zero-dependency headless AI prompt composer (`~22.1 KB` min+gzip core; `~26.0 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, tree-shakeable).
+> Zero-dependency headless AI prompt composer (`~22.6 KB` min+gzip core; `~26.5 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, tree-shakeable).
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -123,3 +123,42 @@ Returns `{ engine, state, options, inputRef, listboxId, getOptionId, isDragging,
 - `<PromptBox.StopButton>` (`PromptBoxStopButton`): Accessible `type="button"` stop trigger (`aria-label="Stop generating"`, `hideWhenIdle`, `data-streaming`, disabled when idle).
 - `<PromptBox.SubmitButton>` (`PromptBoxSubmitButton`): Send button disabled unless `state.canSubmit`; refocuses the textarea after a click (`refocusInput`, default `true`); with `stopWhenStreaming` (default `true`) it becomes a stop control while `state.canStop` (`aria-label` "Send message" / "Stop generating", `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`, render prop `({ status, canSubmit, isStopAction })`).
 - `<PromptBox.AttachButton>` (`PromptBoxAttachButton`): Opens a hidden (`display: none`) `<input type="file">` (`accept` defaults to the composer's `accept`, `multiple` defaults to `maxFiles !== 1`, `inputProps`) and calls `addFiles()`; files are validated like paste/drop.
+
+## Recipe: let a browser agent use the composer (dom2mcp)
+
+```tsx
+import { AgentGuard, AgentProvider, useAgentBridge } from "dom2mcp/react"; // npm install dom2mcp
+import { registerPromptTools } from "promptbox/dom2mcp";
+import { PromptBox, usePromptBoxContext } from "promptbox/react";
+import { useEffect } from "react";
+
+function AgentTools() {
+  const bridge = useAgentBridge();
+  const { engine } = usePromptBoxContext();
+  useEffect(() => registerPromptTools(bridge, engine), [bridge, engine]);
+  return null;
+}
+
+<AgentProvider>
+  <PromptBox onSubmit={send}>
+    <AgentTools />
+    <PromptBox.Input aria-label="Prompt" />
+  </PromptBox>
+  <AgentGuard /> {/* asks the user before anything is sent */}
+</AgentProvider>;
+```
+
+| Tool | What it does | Approval |
+| --- | --- | --- |
+| `prompt_read` | Draft text, attachment names, available triggers | No |
+| `prompt_write` | Appends text, or replaces the draft (undoable) | No |
+| `prompt_find_references` | Searches the items of a trigger | No |
+| `prompt_add_reference` | Adds one of those items as a chip | No |
+| `prompt_submit` | Sends the draft | Always |
+
+- `prompt_submit` gets the draft text as an argument, so the approval shows what will be sent. If the draft or the number of attachments changed in the meantime, nothing is sent.
+- The agent can read the user's unsent draft, but not the contents of files and collapsed pastes. Use `tools: ["write"]` to register only some tools.
+- Two composers on one page: give each its own `name` (`registerPromptTools(bridge, engine, { name: "reply" })`).
+- While the user composes text with an IME, write calls fail with a message to try again.
+
+`examples/agent-composer` is a complete app. It also shows layout checks with [layout-scan](https://www.npmjs.com/package/layout-scan).

@@ -202,6 +202,7 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
         cleanedUpRef.current = true;
         engine.destroy();
       }
+      engine.setComposing(false);
     };
   }, [externalEngine, engine]);
 
@@ -209,6 +210,8 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
+  /** The range the user has selected, and the text it was selected in. */
+  const rangeRef = useRef<{ start: number; end: number; text: string } | null>(null);
   const compositionEndAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [activePreviewToken, setActivePreviewToken] = useState<ActivePreviewToken | null>(null);
@@ -261,6 +264,19 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
     const el = inputRef.current;
     if (!el || isComposingRef.current) return;
     if (el.ownerDocument.activeElement !== el) return;
+    // Text added at the end from outside (an agent, dictation) makes the browser drop the
+    // user's selection: put it back. The user's own edits move the caret or change the start.
+    const range = rangeRef.current;
+    if (
+      range &&
+      state.cursorOffset === range.start &&
+      state.displayText.length > range.text.length &&
+      state.displayText.startsWith(range.text)
+    ) {
+      el.setSelectionRange(range.start, range.end);
+      range.text = state.displayText;
+      return;
+    }
     // The engine only tracks a caret. Never collapse a range the user is selecting
     // (Shift+Arrow, Cmd/Ctrl+A, double-click, drag).
     if (el.selectionStart !== el.selectionEnd) return;
@@ -275,9 +291,11 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
       const selStart = el.selectionStart ?? 0;
       const selEnd = el.selectionEnd ?? selStart;
       if (selStart !== selEnd) {
+        rangeRef.current = { start: selStart, end: selEnd, text: el.value };
         engine.setCursorOffset(selStart);
         return;
       }
+      rangeRef.current = null;
       const snapped = snapOffsetOutsideAtomicToken(
         engine.getSnapshot().tokens,
         selStart,
@@ -418,6 +436,7 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
         ref: getMergedInputRef(userRef),
         value: state.displayText,
         onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+          rangeRef.current = null;
           if (!isDisabled && !isReadOnly) {
             const nextVal = e.currentTarget.value;
             const sel = e.currentTarget.selectionStart ?? nextVal.length;
@@ -437,14 +456,17 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
           // Some keyboard layouts (dead keys) and IMEs can drop `compositionend`
           // on blur; never let a stale composing flag swallow later key presses.
           isComposingRef.current = false;
+          engine.setComposing(false);
           userProps?.onBlur?.(e);
         },
         onCompositionStart: (e: CompositionEvent<HTMLTextAreaElement>) => {
           isComposingRef.current = true;
+          engine.setComposing(true);
           userProps?.onCompositionStart?.(e);
         },
         onCompositionEnd: (e: CompositionEvent<HTMLTextAreaElement>) => {
           isComposingRef.current = false;
+          engine.setComposing(false);
           compositionEndAtRef.current = Date.now();
           if (!isDisabled && !isReadOnly) {
             const val = e.currentTarget.value;

@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.7.1`), a zero-dependency headless AI prompt composer (`~22.1 KB` min+gzip core, `~26.0 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.8.0`), a zero-dependency headless AI prompt composer (`~22.6 KB` min+gzip core, `~26.5 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
@@ -41,6 +41,7 @@ npm run lint        # biome check (lint, format and import order; `npm run lint:
 npm test            # vitest run (jsdom)
 npm run build       # tsdown (ESM + CJS + .d.ts + .d.cts + "use client" banner)
 npm run smoke       # dist smoke test (ESM + CJS + SSR); CI also runs it on Node 18 and 20
+npm run check:example # examples/agent-composer in a real browser (dom2mcp + layout-scan CLIs)
 npm run size        # raw + gzip bytes per entry point, shared chunk included
 ```
 
@@ -103,5 +104,6 @@ const { sendMessage, status, stop } = useChat();
 - `src/core/unicode.ts` — Shared character classes (bidi, control, invisible) for untrusted text: MCP metadata and attachment names.
 - `src/core/mcp.ts` — `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences` (structural MCP types, untrusted-text sanitising).
 - `src/core/engine.ts` — `PromptEngine` / `createPromptEngine` (`useSyncExternalStore`-compatible, streaming guard, `stop()`, `recallPreviousPrompt()`, `recallNextPrompt()`, `getSentHistory()`, async submit guard/rollback).
+- `src/dom2mcp/index.ts` — `registerPromptTools`: agent tools for a dom2mcp bridge (structural types, `dom2mcp` is a devDependency only).
 - `src/react/usePromptBox.ts` — React hook (returns render-time `options`) with `<StrictMode>` safety, stable ref merging, atomic horizontal nav, `Escape` stop, token inspection, IME guards, and ARIA props.
 - `src/react/PromptBox.tsx` — Headless compound components (`PromptBox`, `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip`, `.SubmitButton`, `.AttachButton`, `.VoiceButton`, `.StopButton`).

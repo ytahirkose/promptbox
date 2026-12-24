@@ -5,6 +5,7 @@
     "includes": [
       "src/**",
       "scripts/**",
+      "examples/**/*.tsx",
       "type-tests/**",
       "*.ts",
       "*.mjs",
