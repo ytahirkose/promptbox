@@ -14,82 +14,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Types, lint, build, unit and browser tests (the runner's Chrome), package checks.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # The dev toolchain (vitest 5, tsdown, jsdom 30) needs Node 22+. Node 18 and 20 are
-        # still inside engines.node: `dist-smoke` below covers them.
+        # The supported Node lines (Dec 2026).
         node-version: [22, 24, 26]
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Typecheck docs examples against real AI SDK types
-        run: npm run typecheck:types
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Dist smoke (ESM + CJS + SSR)
-        run: npm run smoke
-
+      # No dependency needs an install script, so none may run.
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
+      - name: Audit dependencies and verify registry signatures
+        run: |
+          npm audit --audit-level=high
+          npm audit signatures
       - name: Example app in Chrome (dom2mcp + layout-scan)
         if: matrix.node-version == 24
         run: npm run check:example
-
-      - name: Bundle size
-        run: npm run size
-
-      - name: Check published tarball
-        run: npm pack --dry-run
-
-      - name: Lint package (publint)
-        run: npx --yes publint@0.3
-
-      - name: Check types resolution (attw)
-        run: npx --yes @arethetypeswrong/cli@0.18 --pack . --exclude-entrypoints llms.txt llms-full.txt --profile node16
-
-      - name: Audit runtime + dev dependencies
-        run: npm audit --audit-level=high
-
-      - name: Verify registry signatures
-        run: npm audit signatures
-
-      - name: Upload dist for the Node 18/20 smoke
-        if: matrix.node-version == 22
+      - name: Upload dist for the old Node versions
+        if: matrix.node-version == 24
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist
           retention-days: 1
 
-  # `engines.node` is >=18, but the dev toolchain needs Node 22+, so Node 18 and 20
-  # run the dist smoke test against the build produced above.
-  dist-smoke:
+  # `engines` allows Node 18 and 20, which the tools do not run on: test only the built package.
+  old-node-smoke:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -98,25 +59,16 @@ jobs:
       matrix:
         node-version: [18, 20]
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-
-      - name: Install dependencies (no scripts)
-        run: npm ci --ignore-scripts
-
-      - name: Download dist
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
-
-      - name: Dist smoke on Node ${{ matrix.node-version }}
-        run: npm run smoke
+      - run: npm run smoke

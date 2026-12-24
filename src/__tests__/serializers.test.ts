@@ -34,7 +34,7 @@ function textAtt(dataUrl: string, name = "notes.txt", type = "text/plain"): File
   return { id: name, kind: "file", name, type, size: dataUrl.length, dataUrl };
 }
 
-describe("B3/F1: text attachments are inlined as text (textAttachments)", () => {
+describe("text attachments are inlined as text (textAttachments)", () => {
   const att = textAtt(`data:text/plain;base64,${b64("héllo 🌍")}`);
 
   it("Vercel model + UI messages emit a wrapped text part instead of a text/plain file part", () => {
@@ -166,7 +166,7 @@ describe("B3/F1: text attachments are inlined as text (textAttachments)", () => 
   });
 });
 
-describe("F2/B4: toVercelAIMessage image parts and typing", () => {
+describe("toVercelAIMessage image parts and typing", () => {
   const img: FileAttachment = {
     id: "i",
     kind: "file",
@@ -195,7 +195,7 @@ describe("F2/B4: toVercelAIMessage image parts and typing", () => {
   });
 });
 
-describe("F3: toOpenAIResponsesContent", () => {
+describe("toOpenAIResponsesContent", () => {
   it("emits input_text / input_image / input_file (data and URL)", () => {
     const parts = toOpenAIResponsesContent(
       payload([
@@ -269,7 +269,7 @@ describe("blob: previews no longer shadow a later meta.url", () => {
   });
 });
 
-describe("F6: toVercelAIUIMessage id / metadata", () => {
+describe("toVercelAIUIMessage id / metadata", () => {
   it("adds id and metadata only when given", () => {
     expect(toVercelAIUIMessage(payload([]))).toEqual({
       role: "user",
@@ -284,7 +284,7 @@ describe("F6: toVercelAIUIMessage id / metadata", () => {
   });
 });
 
-describe("F5: readAttachmentsAsDataUrls budget & concurrency", () => {
+describe("readAttachmentsAsDataUrls budget & concurrency", () => {
   function fileAtt(name: string, bytes: number): FileAttachment {
     const file = new File([new Uint8Array(bytes)], name, { type: "image/png" });
     return { id: name, kind: "file", name, type: "image/png", size: bytes, file };
@@ -337,7 +337,7 @@ describe("F5: readAttachmentsAsDataUrls budget & concurrency", () => {
   });
 });
 
-describe("F8: uploadAttachments", () => {
+describe("uploadAttachments", () => {
   it("stores safe uploaded URLs in meta.url and reports unsafe ones", async () => {
     const file = new File(["x"], "a.png", { type: "image/png" });
     const atts: FileAttachment[] = [
@@ -379,7 +379,7 @@ describe("F8: uploadAttachments", () => {
   });
 });
 
-describe("F7: MCP trigger adapters", () => {
+describe("MCP trigger adapters", () => {
   it("maps prompts to /commands with sanitized, untrusted text", () => {
     const items = mcpPromptsToTriggerItems(
       {

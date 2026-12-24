@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-25
+
+### Fixed
+- **The suggestion menu and the caret position were wrong in long prompts on Windows and Linux.** `getCaretCoordinates()` ignored the width of the scrollbar, so it wrapped lines in other places than the input. `ArrowUp`/`ArrowDown` could also recall history from the wrong row.
+- `<PromptBox.HighlightOverlay>` was too wide for an input with `box-sizing: content-box` (the browser default), so chips could be drawn on another line than their text.
+
+### Changed
+- The package has no source maps any more: 160 kB instead of 411 kB to download.
+- React DevTools shows the components by name (`PromptBox.Input`).
+
 ## [1.8.0] - 2026-12-25
 
 ### Added

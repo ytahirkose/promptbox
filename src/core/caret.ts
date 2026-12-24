@@ -36,6 +36,27 @@ const MIRROR_STYLE_PROPERTIES = [
 ] as const;
 
 /**
+ * Border-box width that wraps text like `textarea` does: a scrollbar takes its width from the text
+ * (Windows, Linux), and the computed `width` depends on `box-sizing`. `null` without layout.
+ * @internal
+ */
+export function getMirrorWidth(
+  textarea: HTMLTextAreaElement,
+  computed: CSSStyleDeclaration,
+): number | null {
+  if (!(textarea.clientWidth > 0)) return null;
+  const px = (value: string) => parseFloat(value) || 0;
+  const borders = px(computed.borderLeftWidth) + px(computed.borderRightWidth);
+  // `clientWidth` is rounded: use it only when there is a scrollbar to subtract.
+  const hasScrollbar = textarea.offsetWidth - textarea.clientWidth - borders >= 1;
+  const width = px(computed.width);
+  if (hasScrollbar || !width) return textarea.clientWidth + borders;
+  return computed.boxSizing === "border-box"
+    ? width
+    : width + borders + px(computed.paddingLeft) + px(computed.paddingRight);
+}
+
+/**
  * Measure pixel coordinates of a caret `offset` inside an `HTMLTextAreaElement`
  * using a temporary off-screen mirror `<div>`. Safe in SSR environments.
  */
@@ -81,8 +102,14 @@ export function getCaretCoordinates(
     mirror.style.whiteSpace = "pre";
   }
 
-  if (computed.width === "auto" || !computed.width) {
-    mirror.style.width = `${textarea.clientWidth || 300}px`;
+  const mirrorWidth = getMirrorWidth(textarea, computed);
+  if (mirrorWidth !== null) {
+    mirror.style.boxSizing = "border-box";
+    mirror.style.width = `${mirrorWidth}px`;
+    // The width already leaves room for the scrollbar.
+    mirror.style.overflow = "hidden";
+  } else if (computed.width === "auto" || !computed.width) {
+    mirror.style.width = "300px";
   }
 
   mirror.textContent = value.slice(0, clampedOffset);
@@ -106,7 +133,11 @@ export function getCaretCoordinates(
   doc.body.appendChild(mirror);
   try {
     const borderTop = parseFloat(computed.borderTopWidth) || 0;
-    const borderLeft = parseFloat(computed.borderLeftWidth) || 0;
+    // `clientLeft` also counts the scrollbar that right-to-left text has on the left.
+    const borderLeft = Math.max(
+      parseFloat(computed.borderLeftWidth) || 0,
+      textarea.clientLeft || 0,
+    );
     top = marker.offsetTop + borderTop - (textarea.scrollTop || 0);
     left = marker.offsetLeft + borderLeft - (textarea.scrollLeft || 0);
   } finally {

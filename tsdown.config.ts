@@ -11,8 +11,10 @@ export default defineConfig({
   format: ["esm", "cjs"],
   platform: "neutral",
   target: "es2022",
+  tsconfig: "tsconfig.build.json",
   dts: true,
-  sourcemap: true,
+  // Not published ("files" in package.json) and not referenced from the code.
+  sourcemap: "hidden",
   clean: true,
   minify: true,
   treeshake: true,

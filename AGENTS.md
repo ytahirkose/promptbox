@@ -1,6 +1,6 @@
 # AGENTS.md — AI Coding Agent Guide for `promptbox`
 
-This repository implements **`promptbox`** (`v1.8.0`), a zero-dependency headless AI prompt composer (`~22.6 KB` min+gzip core, `~26.5 KB` min+gzip with React 18/19 bindings; tree-shakeable).
+This repository implements **`promptbox`** (`v1.8.1`), a zero-dependency headless AI prompt composer (`~23 KB` min+gzip core, `~27.2 KB` min+gzip with React 18/19 bindings; tree-shakeable).
 
 Agent docs are also served at https://ytahirkose.github.io/promptbox/llms.txt and https://ytahirkose.github.io/promptbox/llms-full.txt.
 
@@ -37,8 +37,8 @@ Use `promptbox` whenever building an AI chat input, LLM command bar, copilot com
 ```bash
 npm run typecheck   # tsc --noEmit (strict, ES2022 + DOM)
 npm run typecheck:types # type-tests/: documented snippets vs real `ai` / `@ai-sdk/react` types (devDependencies only)
-npm run lint        # biome check (lint, format and import order; `npm run lint:fix` applies fixes)
-npm test            # vitest run (jsdom)
+npm run lint        # biome check (lint, format and import order; `npm run format` applies fixes)
+npm test            # vitest run (happy-dom; `*.browser.test.*` in the installed Chrome)
 npm run build       # tsdown (ESM + CJS + .d.ts + .d.cts + "use client" banner)
 npm run smoke       # dist smoke test (ESM + CJS + SSR); CI also runs it on Node 18 and 20
 npm run check:example # examples/agent-composer in a real browser (dom2mcp + layout-scan CLIs)
@@ -92,7 +92,7 @@ const { sendMessage, status, stop } = useChat();
 
 - `src/types.ts` — Core TypeScript interfaces (`PromptToken`, `ActivePreviewToken`, `TokenPreviewRect`, `PasteAttachment`, `FileAttachment`, `CaretCoordinates`, `PromptSubmitPayload`, `PromptBoxOptions`, `PromptEngineState`, `TriggerConfig`, `TriggerItem`).
 - `src/core/url.ts` — Zero-dep allowlist URL validator (`sanitizeUrl`, `parseBase64DataUrl`, ASCII control-char helpers).
-- `src/core/tokens.ts` — Pure immutable token stream ops (`insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `snapOffsetOutsideAtomicToken`, `removeToken`, `expandPasteToken`, `serializeTokens`, `reconcileTextChange`, `reconcileSerializedChange`, prototype-pollution-safe & cycle-safe `cloneTokens`).
+- `src/core/tokens.ts` — (edits in `token-edits.ts`, diffing in `token-reconcile.ts`) Pure immutable token stream ops (`insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `snapOffsetOutsideAtomicToken`, `removeToken`, `expandPasteToken`, `serializeTokens`, `reconcileTextChange`, `reconcileSerializedChange`, prototype-pollution-safe & cycle-safe `cloneTokens`).
 - `src/core/paste.ts` — `analyzePaste` (`JSON` / `Code` / `Log` / `Pasted text`), `extractFilesFromClipboard`, `createFileAttachments`, `inferMimeTypeFromName`, `shouldSkipSyntheticFilenamePaste`, `validateAttachments`, `matchesAccept`, `revokeAttachmentPreviewUrl`.
 - `src/core/triggers.ts` — `detectActiveTrigger` (boundary-safe) and `fuzzyFilterItems`.
 - `src/core/caret.ts` — SSR-safe mirror-div `getCaretCoordinates(textarea, offset)`.
@@ -100,10 +100,12 @@ const { sendMessage, status, stop } = useChat();
 - `src/core/budget.ts` — `estimateTextTokens` and `estimatePromptTokens`.
 - `src/core/draft.ts` — `serializeDraft`, `deserializeDraft` (recursive proto-key sanitization), `createStorageDraftAdapter`.
 - `src/core/dictation.ts` — `DictationAdapter`, `isWebSpeechSupported`, `createWebSpeechDictation`.
-- `src/core/serializers.ts` — `toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `uploadAttachments` (bounded text-data-URL decoding for `textAttachments: "inline"`).
+- `src/core/serializers/` — `prompt-parts.ts` resolves a prompt into parts, one file per provider maps them, `inline-text.ts` decodes text files, `transfer.ts` reads and uploads: `toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `readFileAsDataUrl`, `uploadAttachments` (bounded text-data-URL decoding for `textAttachments: "inline"`).
 - `src/core/unicode.ts` — Shared character classes (bidi, control, invisible) for untrusted text: MCP metadata and attachment names.
 - `src/core/mcp.ts` — `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences` (structural MCP types, untrusted-text sanitising).
 - `src/core/engine.ts` — `PromptEngine` / `createPromptEngine` (`useSyncExternalStore`-compatible, streaming guard, `stop()`, `recallPreviousPrompt()`, `recallNextPrompt()`, `getSentHistory()`, async submit guard/rollback).
+- `src/core/trigger-session.ts` — suggestion popover state and its async search. `preview-tracker.ts` — when a `blob:` preview may be revoked. `submit-payload.ts`, `editor-snapshot.ts`, `equality.ts` — pure helpers of the engine.
 - `src/dom2mcp/index.ts` — `registerPromptTools`: agent tools for a dom2mcp bridge (structural types, `dom2mcp` is a devDependency only).
 - `src/react/usePromptBox.ts` — React hook (returns render-time `options`) with `<StrictMode>` safety, stable ref merging, atomic horizontal nav, `Escape` stop, token inspection, IME guards, and ARIA props.
-- `src/react/PromptBox.tsx` — Headless compound components (`PromptBox`, `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip`, `.SubmitButton`, `.AttachButton`, `.VoiceButton`, `.StopButton`).
+- `src/react/keyboard.ts` — key handling of the input.
+- `src/react/PromptBox.tsx` + `src/react/components/` — Headless compound components, one file each (`PromptBox`, `.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Trigger`, `.Popover`, `.Attachments`, `.Chip`, `.SubmitButton`, `.AttachButton`, `.VoiceButton`, `.StopButton`).

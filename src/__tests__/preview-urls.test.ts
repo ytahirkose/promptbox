@@ -7,7 +7,7 @@ import { createPromptEngine } from "../index.js";
 const file = (name: string) => new File(["x"], name, { type: "image/png" });
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-describe("1.6.4: preview URLs that are still used are never revoked", () => {
+describe("preview URLs that are still used are never revoked", () => {
   let revoke: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     let n = 0;

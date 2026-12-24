@@ -1,6 +1,6 @@
 {
   "name": "promptbox",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Zero-dependency headless React AI prompt composer: @mentions, /commands, paste-collapse, attachments, voice, send/stop, IME safety, and Vercel AI SDK / OpenAI / Anthropic / MCP serializers.",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -43,6 +43,7 @@
   },
   "files": [
     "dist",
+    "!dist/**/*.map",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -57,16 +58,17 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "typecheck": "tsc --noEmit",
-    "typecheck:types": "tsc -p type-tests",
-    "lint": "biome check",
-    "lint:fix": "biome check --write",
-    "format": "biome format --write",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.build.json && tsc -p type-tests",
+    "lint": "biome check --error-on-warnings",
+    "format": "biome check --write",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
+    "check-versions": "node scripts/check-versions.mjs",
     "check:example": "npm run build && node scripts/check-example.mjs",
-    "size": "npm run build >/dev/null && node scripts/size.mjs",
-    "prepublishOnly": "npm run typecheck && npm run typecheck:types && npm run lint && npm test && npm run build && npm run smoke"
+    "size": "node scripts/size.mjs",
+    "prepublishOnly": "npm run verify",
+    "check-package": "publint --strict && attw --pack . --profile node16 --exclude-entrypoints llms.txt llms-full.txt",
+    "verify": "npm run typecheck && npm run lint && npm run build && npm test && npm run smoke && npm run check-versions && npm run size && npm run check-package"
   },
   "keywords": [
     "prompt",
@@ -130,18 +132,22 @@
   },
   "devDependencies": {
     "@ai-sdk/react": "^4.0.216",
-    "@biomejs/biome": "^2.6.12",
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@biomejs/biome": "^2.6.11",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@vitest/browser-playwright": "^5.1.2",
     "ai": "^7.1.20",
-    "dom2mcp": "^2.0.1",
-    "jsdom": "^30.1.3",
-    "layout-scan": "^1.7.2",
+    "dom2mcp": "^3.0.0",
+    "happy-dom": "^21.0.4",
+    "layout-scan": "^1.7.3",
+    "playwright": "^1.66.0",
+    "publint": "^0.3.25",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.12",
+    "tsdown": "^0.23.10",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

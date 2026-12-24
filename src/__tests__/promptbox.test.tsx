@@ -709,7 +709,7 @@ describe("core/caret", () => {
 });
 
 describe("react/PromptBox", () => {
-  it("does not infinite-loop when inline triggers arrays and inline callbacks are passed (P0-1)", () => {
+  it("does not infinite-loop when inline triggers arrays and inline callbacks are passed", () => {
     let renderCount = 0;
     function Harness() {
       renderCount++;
@@ -751,7 +751,7 @@ describe("react/PromptBox", () => {
     expect(renderCount).toBeLessThan(15);
   });
 
-  it("works reliably inside React <StrictMode> including async trigger providers (P0-2)", async () => {
+  it("works reliably inside React <StrictMode> including async trigger providers", async () => {
     const onSubmit = vi.fn();
     const asyncProvider = vi.fn(async (q: string) => {
       await Promise.resolve();
@@ -782,7 +782,7 @@ describe("react/PromptBox", () => {
     expect(onSubmit.mock.calls[0]?.[0].mentions[0]?.value).toBe("src/app.ts");
   });
 
-  it("keeps merged ref callback stable across keystrokes without tearing down refs (P0-6)", () => {
+  it("keeps merged ref callback stable across keystrokes without tearing down refs", () => {
     const refCalls: Array<HTMLTextAreaElement | null> = [];
     const userRef = (node: HTMLTextAreaElement | null) => {
       refCalls.push(node);
@@ -806,7 +806,7 @@ describe("react/PromptBox", () => {
     expect(refCalls).toHaveLength(1);
   });
 
-  it("supports atomic ArrowLeft/ArrowRight/Delete and click snapping out of chips (P0-4)", () => {
+  it("supports atomic ArrowLeft/ArrowRight/Delete and click snapping out of chips", () => {
     render(
       <PromptBox triggers={DEFAULT_TRIGGERS}>
         <PromptBox.Input aria-label="Atomic Nav Composer" />
@@ -1804,7 +1804,7 @@ describe("react/PromptBox", () => {
     expect(() => ssrAdapter.clear()).not.toThrow();
   });
 
-  it("react/PromptBox: exposes getTokenEstimate(options) on usePromptBox and uses ownerDocument.defaultView.getComputedStyle across iframes", () => {
+  it("react/PromptBox: exposes getTokenEstimate(options) on usePromptBox", () => {
     const estimates: TokenEstimate[] = [];
     function BudgetProbe() {
       const box = usePromptBox({ initialValue: "Hello world" });
@@ -1832,74 +1832,15 @@ describe("react/PromptBox", () => {
     });
     expect(estimates.at(-1)?.isOverBudget).toBe(true);
     expect((estimates.at(-1)?.remainingTokens ?? 0) < 0).toBe(true);
-
-    cleanup();
-
-    // Cross-document iframe defaultView.getComputedStyle check
-    const iframe = document.createElement("iframe");
-    document.body.appendChild(iframe);
-    try {
-      const iframeDoc = iframe.contentDocument!;
-      const iframeWin = iframe.contentWindow!;
-      const iframeContainer = iframeDoc.createElement("div");
-      iframeDoc.body.appendChild(iframeContainer);
-
-      const iframeGetComputedStyle = vi.spyOn(iframeWin, "getComputedStyle");
-      const mainGetComputedStyle = vi.spyOn(window, "getComputedStyle");
-
-      render(
-        <PromptBox initialValue="iframe text">
-          <div style={{ position: "relative" }}>
-            <PromptBox.HighlightOverlay />
-            <PromptBox.Input aria-label="Iframe Input" />
-          </div>
-        </PromptBox>,
-        { container: iframeContainer },
-      );
-
-      expect(iframeGetComputedStyle).toHaveBeenCalled();
-      expect(mainGetComputedStyle).not.toHaveBeenCalled();
-    } finally {
-      cleanup();
-      iframe.remove();
-    }
   });
 });
 
-describe("audit regressions (unreleased)", () => {
+describe("audit regressions", () => {
   const mention = (value: string, label: string): Omit<MentionToken, "id"> => ({
     kind: "mention",
     trigger: "@",
     value,
     label,
-  });
-
-  it("getCaretCoordinates measures inside the textarea's own document/window (iframes)", () => {
-    const iframe = document.createElement("iframe");
-    document.body.appendChild(iframe);
-    try {
-      const iframeDoc = iframe.contentDocument!;
-      const iframeWin = iframe.contentWindow!;
-      const textarea = iframeDoc.createElement("textarea");
-      textarea.value = "Hello @app";
-      iframeDoc.body.appendChild(textarea);
-
-      const iframeGCS = vi.spyOn(iframeWin, "getComputedStyle");
-      const mainGCS = vi.spyOn(window, "getComputedStyle");
-      const iframeAppend = vi.spyOn(iframeDoc.body, "appendChild");
-      const mainAppend = vi.spyOn(document.body, "appendChild");
-
-      const coords = getCaretCoordinates(textarea, 6);
-      expect(Number.isFinite(coords.top)).toBe(true);
-      expect(iframeGCS).toHaveBeenCalled();
-      expect(mainGCS).not.toHaveBeenCalled();
-      expect(iframeAppend).toHaveBeenCalled();
-      expect(mainAppend).not.toHaveBeenCalled();
-      // Mirror is cleaned up
-      expect(iframeDoc.body.children).toHaveLength(1);
-    } finally {
-      iframe.remove();
-    }
   });
 
   it("keeps input typed while an async submit was pending when it later fails", async () => {

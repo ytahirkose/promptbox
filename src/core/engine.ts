@@ -1,6 +1,5 @@
 import type {
   CommandToken,
-  FileAttachment,
   MentionToken,
   PasteAttachment,
   PasteToken,
@@ -12,261 +11,53 @@ import type {
   PromptToken,
   SubmitMode,
   TokenCursor,
-  TriggerConfig,
   TriggerItem,
-  TriggerMatch,
 } from "../types.js";
 import { deserializeDraft, type SerializedPromptDraft, validateDraftObject } from "./draft.js";
+import {
+  cloneEditorSnapshot,
+  type EditorSnapshot,
+  mergeAttachmentsForSnapshot,
+} from "./editor-snapshot.js";
+import { areSnapshotsEqual, areTriggersEquivalent } from "./equality.js";
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
   checkAttachments,
   createFileAttachments,
-  isEngineOwned,
   isFileAttachment,
   isPasteAttachment,
   markEngineOwned,
-  pasteAttachmentToToken,
   releaseEngineOwnership,
-  releaseRefusedPreviews,
   revokeAttachmentPreviewUrl,
 } from "./paste.js";
+import { PreviewTracker } from "./preview-tracker.js";
+import { isPromiseLike } from "./promise.js";
+import { buildSubmitPayload } from "./submit-payload.js";
+import {
+  deleteBackward,
+  deleteForward,
+  expandPasteToken,
+  insertText,
+  insertToken,
+  removeToken,
+} from "./token-edits.js";
+import { reconcileSerializedChange, reconcileTextChange } from "./token-reconcile.js";
 import {
   cloneToken,
   cloneTokens,
   createId,
   createTextToken,
-  deleteBackward,
-  deleteForward,
-  expandPasteToken,
   getCursorFromTextOffset,
   getCursorTextOffset,
   getDisplayText,
   getTokenSpans,
-  insertText,
-  insertToken,
   isCursorAfterAtomicToken,
   isCursorBeforeAtomicToken,
   normalizeTokens,
-  reconcileSerializedChange,
-  reconcileTextChange,
-  removeToken,
   serializeTokens,
 } from "./tokens.js";
-import { detectActiveTrigger, fuzzyFilterItems } from "./triggers.js";
-
-interface EditorSnapshot {
-  tokens: PromptToken[];
-  cursor: TokenCursor;
-  pasteAttachments: PasteAttachment[];
-  /** Ids of all attachments (files and pastes) in their original order. */
-  attachmentOrder: string[];
-}
-
-/**
- * Merge the current file attachments with snapshot paste attachments while
- * preserving the original interleaved order recorded in the snapshot.
- */
-function mergeAttachmentsForSnapshot(
-  current: readonly PromptAttachment[],
-  snap: EditorSnapshot,
-): PromptAttachment[] {
-  const files = current.filter(isFileAttachment);
-  const filesById = new Map(files.map((f) => [f.id, f]));
-  const pastesById = new Map(snap.pasteAttachments.map((p) => [p.id, p]));
-  const result: PromptAttachment[] = [];
-  const used = new Set<string>();
-  for (const id of snap.attachmentOrder) {
-    if (used.has(id)) continue;
-    const paste = pastesById.get(id);
-    if (paste) {
-      result.push({ ...paste });
-      used.add(id);
-      continue;
-    }
-    const file = filesById.get(id);
-    if (file) {
-      result.push(file);
-      used.add(id);
-    }
-  }
-  // Pastes missing from the order list (defensive) and files added after the snapshot.
-  for (const paste of snap.pasteAttachments) {
-    if (!used.has(paste.id)) {
-      result.push({ ...paste });
-      used.add(paste.id);
-    }
-  }
-  for (const file of files) {
-    if (!used.has(file.id)) {
-      result.push(file);
-      used.add(file.id);
-    }
-  }
-  return result;
-}
-
-function areStringArraysEqual(
-  a: readonly string[] | undefined,
-  b: readonly string[] | undefined,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-function areRecordsShallowEqual(
-  a: Record<string, unknown> | undefined,
-  b: Record<string, unknown> | undefined,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  if (aKeys.length !== bKeys.length) return false;
-  for (const key of aKeys) {
-    if (!Object.hasOwn(b, key) || !Object.is(a[key], b[key])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isPromiseLike<T>(val: T | Promise<T>): val is Promise<T> {
-  return (
-    (typeof val === "object" || typeof val === "function") &&
-    val !== null &&
-    "then" in val &&
-    typeof (val as Promise<T>).then === "function"
-  );
-}
-
-function areTriggerItemsEquivalent(a: readonly TriggerItem[], b: readonly TriggerItem[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const ia = a[i]!;
-    const ib = b[i]!;
-    if (
-      ia.id !== ib.id ||
-      ia.label !== ib.label ||
-      ia.value !== ib.value ||
-      ia.description !== ib.description ||
-      ia.kind !== ib.kind ||
-      ia.icon !== ib.icon ||
-      !areStringArraysEqual(ia.keywords, ib.keywords) ||
-      !areRecordsShallowEqual(ia.meta, ib.meta) ||
-      !areRecordsShallowEqual(ia.data, ib.data)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function areTriggersEquivalent(
-  prev: readonly TriggerConfig[] | undefined,
-  next: readonly TriggerConfig[] | undefined,
-): boolean {
-  if (prev === next) return true;
-  const a = prev ?? [];
-  const b = next ?? [];
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const ta = a[i]!;
-    const tb = b[i]!;
-    if (
-      ta.char !== tb.char ||
-      ta.tokenKind !== tb.tokenKind ||
-      Boolean(ta.allowSpaces) !== Boolean(tb.allowSpaces) ||
-      (ta.minQueryLength ?? 0) !== (tb.minQueryLength ?? 0) ||
-      (ta.maxResults ?? 8) !== (tb.maxResults ?? 8) ||
-      (ta.insertTrailingSpace ?? true) !== (tb.insertTrailingSpace ?? true)
-    ) {
-      return false;
-    }
-    const aIsArray = Array.isArray(ta.items);
-    const bIsArray = Array.isArray(tb.items);
-    if (aIsArray !== bIsArray) return false;
-    if (aIsArray && bIsArray) {
-      if (
-        !areTriggerItemsEquivalent(
-          ta.items as readonly TriggerItem[],
-          tb.items as readonly TriggerItem[],
-        )
-      ) {
-        return false;
-      }
-    }
-    // Inline item provider functions are treated as equivalent by config shape
-    // so re-renders never trigger infinite update loops.
-  }
-  return true;
-}
-
-function areTriggersMatchEqual(a: TriggerMatch | null, b: TriggerMatch | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.char === b.char &&
-    a.query === b.query &&
-    a.startOffset === b.startOffset &&
-    a.endOffset === b.endOffset &&
-    a.trigger.char === b.trigger.char
-  );
-}
-
-function areSnapshotsEqual(a: PromptEngineState, b: PromptEngineState): boolean {
-  if (
-    a.displayText !== b.displayText ||
-    a.serializedText !== b.serializedText ||
-    a.cursorOffset !== b.cursorOffset ||
-    a.cursor.tokenIndex !== b.cursor.tokenIndex ||
-    a.cursor.offset !== b.cursor.offset ||
-    a.isEmpty !== b.isEmpty ||
-    a.isSubmitting !== b.isSubmitting ||
-    a.isStreaming !== b.isStreaming ||
-    a.canSubmit !== b.canSubmit ||
-    a.canStop !== b.canStop ||
-    a.disabled !== b.disabled ||
-    a.readOnly !== b.readOnly ||
-    a.triggerLoading !== b.triggerLoading ||
-    a.activeItemIndex !== b.activeItemIndex ||
-    a.canUndo !== b.canUndo ||
-    a.canRedo !== b.canRedo ||
-    a.historyIndex !== b.historyIndex
-  ) {
-    return false;
-  }
-  if (!areTriggersMatchEqual(a.activeTrigger, b.activeTrigger)) {
-    return false;
-  }
-  if (a.tokens.length !== b.tokens.length) return false;
-  for (let i = 0; i < a.tokens.length; i++) {
-    if (a.tokens[i] !== b.tokens[i]) return false;
-  }
-  if (a.triggerItems.length !== b.triggerItems.length) return false;
-  for (let i = 0; i < a.triggerItems.length; i++) {
-    if (a.triggerItems[i] !== b.triggerItems[i]) return false;
-  }
-  if (a.attachments.length !== b.attachments.length) return false;
-  for (let i = 0; i < a.attachments.length; i++) {
-    if (a.attachments[i] !== b.attachments[i]) return false;
-  }
-  return true;
-}
-
-function cloneEditorSnapshot(snap: EditorSnapshot): EditorSnapshot {
-  return {
-    tokens: cloneTokens(snap.tokens),
-    cursor: { ...snap.cursor },
-    pasteAttachments: snap.pasteAttachments.map((p) => ({ ...p })),
-    attachmentOrder: [...snap.attachmentOrder],
-  };
-}
+import { TriggerSession } from "./trigger-session.js";
 
 /**
  * Framework-agnostic prompt composer engine coordinating the linear token stream,
@@ -278,17 +69,9 @@ export class PromptEngine {
   private tokens: PromptToken[];
   private cursor: TokenCursor;
   private attachments: PromptAttachment[] = [];
-  private activeTrigger: TriggerMatch | null = null;
-  private triggerItems: TriggerItem[] = [];
-  private triggerLoading = false;
-  private activeItemIndex = 0;
-  private suppressedTriggerKey: string | null = null;
   private pendingSubmits = 0;
-  /** Attachments of async submits that have not settled (their previews may come back). */
-  private pendingSubmitAttachments = new Set<readonly PromptAttachment[]>();
-  /** Removed from the composer while a pending submit's payload still used their preview URL */
-  private deferredReleases: FileAttachment[] = [];
-  private abortedWhileActive = false;
+  private readonly trigger = new TriggerSession(() => this.commit());
+  private readonly previews = new PreviewTracker();
   private previewsRevoked = false;
   /** Between `destroy()` and `resume()`. */
   private destroyed = false;
@@ -299,8 +82,6 @@ export class PromptEngine {
   private readonly promptHistory: PromptHistory;
   private readonly listeners = new Set<() => void>();
 
-  private searchSeq = 0;
-  private abortController: AbortController | null = null;
   private lastTextEditTime = 0;
   private snapshot: PromptEngineState;
 
@@ -410,12 +191,8 @@ export class PromptEngine {
     ) {
       needsEvaluate = true;
       needsCommit = true;
-    } else if (this.activeTrigger && nextOptions.triggers) {
-      // Keep activeTrigger's config reference fresh without forcing re-evaluation
-      const matching = nextOptions.triggers.find((t) => t.char === this.activeTrigger?.char);
-      if (matching) {
-        this.activeTrigger = { ...this.activeTrigger, trigger: matching };
-      }
+    } else if (nextOptions.triggers) {
+      this.trigger.refreshConfig(nextOptions.triggers);
     }
 
     if (needsEvaluate) {
@@ -427,7 +204,7 @@ export class PromptEngine {
   }
 
   /** Reconcile a full display-text change (e.g. from a controlled `<textarea>`). */
-  setText(nextDisplayText: string, selectionOffset = nextDisplayText.length): void {
+  setText(nextDisplayText: string, selectionOffset: number = nextDisplayText.length): void {
     if (this.options.disabled || this.options.readOnly) return;
 
     const prevDisplay = getDisplayText(this.tokens);
@@ -531,14 +308,14 @@ export class PromptEngine {
     const offset = getCursorTextOffset(this.tokens, this.cursor);
     const before = getDisplayText(this.tokens).slice(0, offset);
     const needsSpace = before.length > 0 && !/\s$/.test(before);
-    this.suppressedTriggerKey = null;
+    this.trigger.allowReopen();
     this.insertText(needsSpace ? ` ${char}` : char);
   }
 
   /** Replace the active trigger query with a selected `TriggerItem` chip. */
   selectTriggerItem(item: TriggerItem): void {
     if (this.options.disabled || this.options.readOnly) return;
-    const match = this.activeTrigger;
+    const { match } = this.trigger;
     if (!match) return;
 
     this.pushUndoSnapshot();
@@ -567,7 +344,7 @@ export class PromptEngine {
 
     this.tokens = inserted.tokens;
     this.cursor = inserted.cursor;
-    this.suppressedTriggerKey = null;
+    this.trigger.allowReopen();
     this.promptHistory.resetNavigation();
     this.evaluateTrigger(true);
     this.commit(true);
@@ -575,30 +352,23 @@ export class PromptEngine {
 
   /** Dismiss the active trigger popover until the user moves or edits. */
   dismissTrigger(): void {
-    if (!this.activeTrigger) return;
-    this.suppressedTriggerKey = `${this.activeTrigger.startOffset}:${this.activeTrigger.query}`;
-    this.abortSearch();
-    this.activeTrigger = null;
-    this.triggerItems = [];
-    this.triggerLoading = false;
-    this.activeItemIndex = 0;
-    this.commit();
+    if (this.trigger.dismiss()) this.commit();
   }
 
   /** Move the highlighted popover item up or down with wrap-around. */
   moveActiveItem(delta: number): void {
-    if (this.triggerItems.length === 0) return;
-    const len = this.triggerItems.length;
-    this.activeItemIndex = (((this.activeItemIndex + delta) % len) + len) % len;
+    const len = this.trigger.items.length;
+    if (len === 0) return;
+    this.trigger.activeIndex = (((this.trigger.activeIndex + delta) % len) + len) % len;
     this.commit();
   }
 
   /** Directly set the highlighted popover item index (e.g. on pointer hover). */
   setActiveItemIndex(index: number): void {
-    if (this.triggerItems.length === 0) return;
-    const clamped = Math.max(0, Math.min(index, this.triggerItems.length - 1));
-    if (clamped === this.activeItemIndex) return;
-    this.activeItemIndex = clamped;
+    if (this.trigger.items.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, this.trigger.items.length - 1));
+    if (clamped === this.trigger.activeIndex) return;
+    this.trigger.activeIndex = clamped;
     this.commit();
   }
 
@@ -837,7 +607,7 @@ export class PromptEngine {
     if (isPasteAttachment(target)) {
       this.pushUndoSnapshot();
     } else {
-      this.releaseRemoved(
+      this.previews.releaseRemoved(
         [target],
         this.attachments.filter((a) => a.id !== id),
       );
@@ -847,58 +617,12 @@ export class PromptEngine {
     this.commit();
   }
 
-  /**
-   * Revoke previews of attachments taken out of the composer. A URL that a pending submit's
-   * payload still uses is released when that submit succeeds (`releaseDeferred`).
-   */
-  private releaseRemoved(
-    removed: readonly PromptAttachment[],
-    kept: readonly PromptAttachment[],
-  ): void {
-    const pending = this.pendingAttachments();
-    releaseRefusedPreviews(removed, [...kept, ...pending]);
-    if (pending.length > 0) this.deferredReleases.push(...removed.filter(isFileAttachment));
-  }
-
-  /** After a submit settled: release what `releaseRemoved` deferred for it. */
-  private releaseDeferred(succeeded: boolean): void {
-    if (this.deferredReleases.length === 0) return;
-    const pending = this.pendingAttachments();
-    const settled: FileAttachment[] = [];
-    const waiting: FileAttachment[] = [];
-    for (const item of this.deferredReleases) {
-      const used = pending.some((p) => isFileAttachment(p) && p.previewUrl === item.previewUrl);
-      (used ? waiting : settled).push(item);
-    }
-    this.deferredReleases = waiting;
-    // After a failure, or when the app owns preview URLs, the payload's URLs are left to the app.
-    if (succeeded && this.options.revokePreviewUrlsOnSubmit !== false) {
-      releaseRefusedPreviews(settled, this.attachments);
-    }
-  }
-
-  /** Attachments of every submit that has not settled yet. */
-  private pendingAttachments(): PromptAttachment[] {
-    const pending: PromptAttachment[] = [];
-    for (const list of this.pendingSubmitAttachments) pending.push(...list);
-    return pending;
-  }
-
-  /**
-   * Revoke previews of refused attachments unless the URL is still used (composer,
-   * accepted items, pending submits). With `revokePreviewUrlsOnSubmit: false` only
-   * previews promptbox created itself are revoked; app-owned URLs are left alone.
-   */
   private releaseRefused(
     refused: readonly PromptAttachment[],
     kept: readonly PromptAttachment[],
   ): void {
     const appOwnsPreviews = this.options.revokePreviewUrlsOnSubmit === false;
-    releaseRefusedPreviews(
-      refused,
-      [...kept, ...this.pendingAttachments()],
-      (item) => !appOwnsPreviews || isEngineOwned(item),
-    );
+    this.previews.release(refused, kept, appOwnsPreviews);
   }
 
   /** Undo the most recent edit, restoring deleted chips or collapsed pastes. */
@@ -1003,10 +727,10 @@ export class PromptEngine {
     this.tokens = [];
     this.cursor = { tokenIndex: 0, offset: 0 };
     if (options?.clearAttachments) {
-      this.releaseRemoved(this.attachments, []);
+      this.previews.releaseRemoved(this.attachments, []);
       this.attachments = [];
     }
-    this.suppressedTriggerKey = null;
+    this.trigger.allowReopen();
     this.promptHistory.resetNavigation();
     this.evaluateTrigger(true);
     this.commit(true);
@@ -1014,33 +738,7 @@ export class PromptEngine {
 
   /** Build the structured submission payload without mutating editor state. */
   getSubmitPayload(): PromptSubmitPayload {
-    const tokens = cloneTokens(this.tokens);
-    const editorText = serializeTokens(tokens);
-    const inlinePastes = tokens.filter((t): t is PasteToken => t.kind === "paste");
-    const trayPastes = this.attachments.filter(isPasteAttachment);
-    const trayPasteTokens = trayPastes.map(pasteAttachmentToToken);
-
-    let fullText = editorText;
-    if (trayPastes.length > 0) {
-      const trayBlock = trayPastes.map((p) => p.content).join("\n\n");
-      if (editorText.length === 0) {
-        fullText = trayBlock;
-      } else if (/\s$/.test(editorText)) {
-        fullText = `${editorText}${trayBlock}`;
-      } else {
-        fullText = `${editorText}\n\n${trayBlock}`;
-      }
-    }
-
-    return {
-      text: fullText,
-      displayText: getDisplayText(tokens),
-      tokens,
-      mentions: tokens.filter((t): t is MentionToken => t.kind === "mention"),
-      commands: tokens.filter((t): t is CommandToken => t.kind === "command"),
-      pastes: [...inlinePastes, ...trayPasteTokens],
-      attachments: [...this.attachments],
-    };
+    return buildSubmitPayload(this.tokens, this.attachments);
   }
 
   /**
@@ -1109,15 +807,13 @@ export class PromptEngine {
       } else {
         this.promptHistory.restoreState(savedHistory);
       }
-      this.suppressedTriggerKey = null;
+      this.trigger.allowReopen();
       this.evaluateTrigger(true);
     };
 
     const revokeSubmittedPreviews = () => {
       if (!shouldClear || this.options.revokePreviewUrlsOnSubmit === false) return;
-      // Never revoke a URL that is still used by the composer (also through a copy of the
-      // attachment) or by another pending submit.
-      releaseRefusedPreviews(savedAttachments, [...this.attachments, ...this.pendingAttachments()]);
+      this.previews.release(savedAttachments, this.attachments);
     };
 
     const reportFailure = (failure: PromptSubmitFailure) => {
@@ -1136,7 +832,7 @@ export class PromptEngine {
       this.cursor = { tokenIndex: 0, offset: 0 };
       this.attachments = [];
       this.undoStack.clear();
-      this.suppressedTriggerKey = null;
+      this.trigger.allowReopen();
       this.evaluateTrigger(true);
     }
 
@@ -1155,14 +851,14 @@ export class PromptEngine {
 
     if (isPromiseLike(result)) {
       this.pendingSubmits++;
-      this.pendingSubmitAttachments.add(savedAttachments);
+      this.previews.submitStarted(savedAttachments);
       recordHistory();
       this.commit(shouldClear);
       const clearedVersion = this.editVersion;
 
       const settleFailure = (reason: PromptSubmitFailure["reason"], error: unknown) => {
         this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
-        this.pendingSubmitAttachments.delete(savedAttachments);
+        this.previews.submitSettled(savedAttachments);
         let restored = false;
         if (shouldClear && !forceClear) {
           const untouched =
@@ -1185,7 +881,7 @@ export class PromptEngine {
           }
           this.commit(false);
         }
-        this.releaseDeferred(false);
+        this.previews.releaseDeferred(this.attachments, false);
         reportFailure({ reason, error, payload, restored });
       };
 
@@ -1196,11 +892,14 @@ export class PromptEngine {
             return;
           }
           this.pendingSubmits = Math.max(0, this.pendingSubmits - 1);
-          this.pendingSubmitAttachments.delete(savedAttachments);
+          this.previews.submitSettled(savedAttachments);
           // Submitted attachments now belong to the app.
           releaseEngineOwnership(savedAttachments);
           revokeSubmittedPreviews();
-          this.releaseDeferred(true);
+          this.previews.releaseDeferred(
+            this.attachments,
+            this.options.revokePreviewUrlsOnSubmit !== false,
+          );
           this.commit(false);
         },
         (error: unknown) => {
@@ -1252,7 +951,7 @@ export class PromptEngine {
       options?.cursorOffset !== undefined
         ? getCursorFromTextOffset(this.tokens, Math.max(0, Math.min(options.cursorOffset, total)))
         : { tokenIndex: this.tokens.length, offset: 0 };
-    this.suppressedTriggerKey = null;
+    this.trigger.allowReopen();
     this.promptHistory.resetNavigation();
     this.evaluateTrigger(true);
     this.commit(true);
@@ -1275,9 +974,7 @@ export class PromptEngine {
 
   /** Abort in-flight async trigger searches without clearing React listeners. */
   abortPendingSearches(): void {
-    this.abortedWhileActive = Boolean(this.activeTrigger && this.triggerLoading);
-    this.abortSearch();
-    this.triggerLoading = false;
+    this.trigger.suspend();
   }
 
   /**
@@ -1302,12 +999,9 @@ export class PromptEngine {
         });
       }
     }
-    if (this.abortedWhileActive) {
-      this.abortedWhileActive = false;
-      if (this.activeTrigger) {
-        this.evaluateTrigger(true);
-        changed = true;
-      }
+    if (this.trigger.takeInterrupted()) {
+      this.evaluateTrigger(true);
+      changed = true;
     }
     if (changed) {
       this.commit();
@@ -1336,64 +1030,6 @@ export class PromptEngine {
     this.destroy();
   }
 
-  private detectTriggerInTextTokens(
-    triggers: readonly NonNullable<PromptBoxOptions["triggers"]>[number][],
-  ): TriggerMatch | null {
-    if (
-      this.options.disabled ||
-      this.options.readOnly ||
-      triggers.length === 0 ||
-      this.tokens.length === 0
-    ) {
-      return null;
-    }
-
-    const { tokenIndex, offset } = this.cursor;
-    let activeTextTokenIdx = -1;
-    let localOffset = 0;
-
-    if (tokenIndex < this.tokens.length) {
-      const tok = this.tokens[tokenIndex]!;
-      if (tok.kind === "text" && offset > 0) {
-        activeTextTokenIdx = tokenIndex;
-        localOffset = Math.min(offset, tok.text.length);
-      } else if (offset === 0 && tokenIndex > 0) {
-        const prev = this.tokens[tokenIndex - 1]!;
-        if (prev.kind === "text") {
-          activeTextTokenIdx = tokenIndex - 1;
-          localOffset = prev.text.length;
-        }
-      }
-    } else {
-      const last = this.tokens[this.tokens.length - 1];
-      if (last && last.kind === "text") {
-        activeTextTokenIdx = this.tokens.length - 1;
-        localOffset = last.text.length;
-      }
-    }
-
-    if (activeTextTokenIdx === -1 || localOffset === 0) {
-      return null;
-    }
-
-    const spans = getTokenSpans(this.tokens);
-    const span = spans[activeTextTokenIdx];
-    if (span?.token.kind !== "text") return null;
-
-    const localBefore = span.token.text.slice(0, localOffset);
-    const hasPrefixSentinel = activeTextTokenIdx > 0;
-    const probe = hasPrefixSentinel ? `\u0000${localBefore}` : localBefore;
-    const rawMatch = detectActiveTrigger(probe, triggers);
-    if (!rawMatch) return null;
-
-    const shift = span.start - (hasPrefixSentinel ? 1 : 0);
-    return {
-      ...rawMatch,
-      startOffset: rawMatch.startOffset + shift,
-      endOffset: rawMatch.endOffset + shift,
-    };
-  }
-
   private captureEditorSnapshot(): EditorSnapshot {
     return {
       tokens: cloneTokens(this.tokens),
@@ -1407,96 +1043,11 @@ export class PromptEngine {
     this.undoStack.push(this.captureEditorSnapshot());
   }
 
-  private abortSearch(): void {
-    this.searchSeq++;
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
-    }
-  }
-
   private evaluateTrigger(forceRefresh = false): void {
-    const triggers = this.options.triggers ?? [];
-    const match = this.detectTriggerInTextTokens(triggers);
-
-    if (!match) {
-      this.suppressedTriggerKey = null;
-      this.abortSearch();
-      this.activeTrigger = null;
-      this.triggerItems = [];
-      this.triggerLoading = false;
-      this.activeItemIndex = 0;
-      return;
-    }
-
-    const key = `${match.startOffset}:${match.query}`;
-    if (this.suppressedTriggerKey === key) {
-      this.activeTrigger = null;
-      this.triggerItems = [];
-      this.triggerLoading = false;
-      this.activeItemIndex = 0;
-      return;
-    }
-    this.suppressedTriggerKey = null;
-
-    if (
-      !forceRefresh &&
-      this.activeTrigger &&
-      this.activeTrigger.char === match.char &&
-      this.activeTrigger.query === match.query &&
-      this.activeTrigger.startOffset === match.startOffset
-    ) {
-      this.activeTrigger = match;
-      return;
-    }
-
-    this.activeTrigger = match;
-    this.activeItemIndex = 0;
-    const maxResults = Math.max(0, match.trigger.maxResults ?? 8);
-
-    if (Array.isArray(match.trigger.items)) {
-      this.abortSearch();
-      this.triggerItems = fuzzyFilterItems(match.trigger.items, match.query, maxResults);
-      this.triggerLoading = false;
-      return;
-    }
-
-    this.abortSearch();
-    const seq = this.searchSeq;
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    this.abortController = controller;
-
-    try {
-      const result = match.trigger.items(match.query, controller?.signal);
-      if (isPromiseLike(result)) {
-        this.triggerLoading = true;
-        result.then(
-          (items) => {
-            if (seq !== this.searchSeq) return;
-            this.abortController = null;
-            this.triggerItems = Array.isArray(items) ? items.slice(0, maxResults) : [];
-            this.triggerLoading = false;
-            this.activeItemIndex = 0;
-            this.commit();
-          },
-          () => {
-            if (seq !== this.searchSeq) return;
-            this.abortController = null;
-            this.triggerItems = [];
-            this.triggerLoading = false;
-            this.commit();
-          },
-        );
-      } else {
-        this.abortController = null;
-        this.triggerItems = Array.isArray(result) ? result.slice(0, maxResults) : [];
-        this.triggerLoading = false;
-      }
-    } catch {
-      this.abortController = null;
-      this.triggerItems = [];
-      this.triggerLoading = false;
-    }
+    // Read-only/disabled composers never show the (unusable) trigger popover.
+    const usable = !this.options.disabled && !this.options.readOnly;
+    const triggers = (usable && this.options.triggers) || [];
+    this.trigger.evaluate(this.tokens, this.cursor, triggers, forceRefresh);
   }
 
   private computeCanSubmit(serializedText: string): boolean {
@@ -1529,10 +1080,10 @@ export class PromptEngine {
       canStop: Boolean(this.options.isStreaming && this.options.onStop),
       disabled: Boolean(this.options.disabled),
       readOnly: Boolean(this.options.readOnly),
-      activeTrigger: this.activeTrigger,
-      triggerItems: this.triggerItems,
-      triggerLoading: this.triggerLoading,
-      activeItemIndex: this.activeItemIndex,
+      activeTrigger: this.trigger.match,
+      triggerItems: this.trigger.items,
+      triggerLoading: this.trigger.loading,
+      activeItemIndex: this.trigger.activeIndex,
       attachments: this.attachments,
       canUndo: this.undoStack.canUndo(),
       canRedo: this.undoStack.canRedo(),

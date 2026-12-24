@@ -1,6 +1,6 @@
 # promptbox Guide & Recipes
 
-Complete guide for **`promptbox` v1.8.0** — zero-dependency headless AI prompt composer (`~22.6 KB` min+gzip core / `~26.5 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Complete guide for **`promptbox` v1.8.1** — zero-dependency headless AI prompt composer (`~23 KB` min+gzip core / `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
 
 - **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
 - **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
@@ -11,7 +11,7 @@ Complete guide for **`promptbox` v1.8.0** — zero-dependency headless AI prompt
 
 | Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
 | --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~22.6 KB core / ~26.5 KB React** |
+| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~23 KB core / ~27.2 KB React** |
 | Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
 | Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
 | Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PromptBox } from "../react/index.js";
 
 // F6: preview URLs created by the React paste handler belong to promptbox.
-describe("F6 (React): pasted files rejected past maxFiles release their previews", () => {
+describe("pasted files rejected past maxFiles release their previews", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("even with revokePreviewUrlsOnSubmit={false}", () => {

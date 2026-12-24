@@ -28,7 +28,7 @@ export function isInvisible(code: number, ch: string): boolean {
 }
 
 /** Joiners and emoji presentation selectors kept in titles/descriptions (never in names/URIs). */
-export const KEPT_IN_DISPLAY_TEXT = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f]);
+export const KEPT_IN_DISPLAY_TEXT: ReadonlySet<number> = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f]);
 
 /** C0/DEL/C1 controls. */
 export function isControlCode(code: number): boolean {

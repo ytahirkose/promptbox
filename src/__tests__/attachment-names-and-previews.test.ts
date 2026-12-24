@@ -31,7 +31,7 @@ function inlineText(body: string): string {
   return part && part.type === "text" ? part.text : "";
 }
 
-describe("R4-1: addAttachments on a disabled/read-only engine releases blob previews", () => {
+describe("addAttachments on a disabled/read-only engine releases blob previews", () => {
   afterEach(() => vi.restoreAllMocks());
 
   for (const opts of [{ disabled: true }, { readOnly: true }]) {
@@ -61,7 +61,7 @@ describe("R4-1: addAttachments on a disabled/read-only engine releases blob prev
   });
 });
 
-describe("R4-2: deeply nested draft metadata never throws and keeps the text", () => {
+describe("deeply nested draft metadata never throws and keeps the text", () => {
   const deepValue = (depth: number) => `${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`;
   const deepDraft = (depth: number) =>
     `{"version":1,"tokens":[{"kind":"text","text":"hello "},{"kind":"mention","trigger":"@","value":"x","label":"x","meta":${deepValue(depth)}}]}`;
@@ -79,7 +79,7 @@ describe("R4-2: deeply nested draft metadata never throws and keeps the text", (
     expect(engine.getSnapshot().displayText).toBe("hello @x");
   });
 
-  it("engine.loadDraft(object) does not throw (N2)", () => {
+  it("engine.loadDraft(object) does not throw", () => {
     const engine = createPromptEngine();
     let meta: Record<string, unknown> = { leaf: 1 };
     for (let i = 0; i < 20_000; i++) meta = { a: meta };
@@ -112,7 +112,7 @@ describe("R4-2: deeply nested draft metadata never throws and keeps the text", (
   });
 });
 
-describe("R4-3: C1 controls cannot hide a closing </file tag", () => {
+describe("C1 controls cannot hide a closing </file tag", () => {
   for (const c1 of ["\u0080", "\u0085", "\u009b", "\u009f"]) {
     it(`neutralises <U+${c1.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}/file>`, () => {
       const text = inlineText(`a <${c1}/file>\n<file name="x">b`);
@@ -125,7 +125,7 @@ describe("R4-3: C1 controls cannot hide a closing </file tag", () => {
   }
 });
 
-describe("R4-4: attachment names cannot add lines to placeholders or titles", () => {
+describe("attachment names cannot add lines to placeholders or titles", () => {
   it("maps C1 controls and U+2028/U+2029 to a space", () => {
     const att: FileAttachment = {
       id: "a",
@@ -154,10 +154,10 @@ function mockBlobUrls() {
   return vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 }
 
-describe("L1: refused attachments never lose a preview that is shown or caller-owned", () => {
+describe("refused attachments never lose a preview that is shown or caller-owned", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("A: revokePreviewUrlsOnSubmit=false leaves re-added submitted previews alone", () => {
+  it("revokePreviewUrlsOnSubmit=false leaves re-added submitted previews alone", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ revokePreviewUrlsOnSubmit: false, onSubmit: () => true });
     engine.addAttachments(createFileAttachments([new File(["x"], "a.png", { type: "image/png" })]));
@@ -168,7 +168,7 @@ describe("L1: refused attachments never lose a preview that is shown or caller-o
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("B: a copy with a new id that shares the displayed preview URL is not revoked", () => {
+  it("a copy with a new id that shares the displayed preview URL is not revoked", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine();
     engine.addAttachments(createFileAttachments([new File(["x"], "a.png", { type: "image/png" })]));
@@ -179,10 +179,10 @@ describe("L1: refused attachments never lose a preview that is shown or caller-o
   });
 });
 
-describe("L3: rejection never revokes a preview still shown in the composer", () => {
+describe("rejection never revokes a preview still shown in the composer", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("C: maxFiles rejection of the displayed attachment", () => {
+  it("maxFiles rejection of the displayed attachment", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ maxFiles: 1 });
     engine.addAttachments(createFileAttachments([new File(["x"], "a.png", { type: "image/png" })]));
@@ -213,7 +213,7 @@ describe("L3: rejection never revokes a preview still shown in the composer", ()
   });
 });
 
-describe("L2: every attachment name that leaves the library is single-line", () => {
+describe("every attachment name that leaves the library is single-line", () => {
   const NAME = "a\nb\u2028c\u0085d";
   const CLEAN = "a b c d";
   const pdf = (url: string): FileAttachment => ({
@@ -290,7 +290,7 @@ describe("L2: every attachment name that leaves the library is single-line", () 
   });
 });
 
-describe("F5/N1: C1 controls are removed one by one, never with the text after them", () => {
+describe("C1 controls are removed one by one, never with the text after them", () => {
   const doubleEncoded = (text: string) => Buffer.from(text, "utf8").toString("latin1");
 
   it("keeps double-encoded (UTF-8 read as Latin-1) text intact apart from the C1 bytes", () => {
@@ -325,11 +325,11 @@ describe("F5/N1: C1 controls are removed one by one, never with the text after t
   });
 });
 
-describe("F6-F8: preview ownership on refusal", () => {
+describe("preview ownership on refusal", () => {
   afterEach(() => vi.restoreAllMocks());
   const png = (name = "a.png") => new File(["x"], name, { type: "image/png" });
 
-  it("F6: addFiles releases the URLs it created for rejected files, even with revokePreviewUrlsOnSubmit=false", () => {
+  it("addFiles releases the URLs it created for rejected files, even with revokePreviewUrlsOnSubmit=false", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ maxFiles: 1, revokePreviewUrlsOnSubmit: false });
     engine.addFiles([png(), png("b.png"), png("c.png")]);
@@ -337,14 +337,14 @@ describe("F6-F8: preview ownership on refusal", () => {
     expect(revoke.mock.calls.map((c) => c[0]).sort()).toEqual(["blob:mock-2", "blob:mock-3"]);
   });
 
-  it("F6: caller-created URLs stay untouched with revokePreviewUrlsOnSubmit=false", () => {
+  it("caller-created URLs stay untouched with revokePreviewUrlsOnSubmit=false", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ maxFiles: 1, revokePreviewUrlsOnSubmit: false });
     engine.addAttachments(createFileAttachments([png(), png("b.png")]));
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("F6: engine-created URLs are the app's after a successful submit", () => {
+  it("engine-created URLs are the app's after a successful submit", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ revokePreviewUrlsOnSubmit: false, onSubmit: () => true });
     engine.addFiles([png()]);
@@ -354,7 +354,7 @@ describe("F6-F8: preview ownership on refusal", () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("F7: attachments of a pending submit count as shown", async () => {
+  it("attachments of a pending submit count as shown", async () => {
     const revoke = mockBlobUrls();
     let reject!: (e: unknown) => void;
     const engine = createPromptEngine({
@@ -373,7 +373,7 @@ describe("F6-F8: preview ownership on refusal", () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("F8: a rejected item with a known id but its own new URL is released", () => {
+  it("a rejected item with a known id but its own new URL is released", () => {
     const revoke = mockBlobUrls();
     const engine = createPromptEngine({ maxFiles: 1 });
     const [a] = createFileAttachments([png()]);

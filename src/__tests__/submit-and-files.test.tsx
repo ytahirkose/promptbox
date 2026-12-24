@@ -33,7 +33,7 @@ function makePayload(attachments: FileAttachment[], text = "Describe this"): Pro
   };
 }
 
-describe("security & correctness fixes (v1.5.0)", () => {
+describe("security & correctness fixes", () => {
   it("sanitizeUrl rejects backslash 'relative' URLs that browsers treat as protocol-relative", () => {
     const opts = { allowRelative: true };
     expect(sanitizeUrl("/\\evil.example/pixel.png", opts)).toBeNull();
@@ -136,7 +136,7 @@ function createPromptEngineWithItem(item: { id: string; label: string; value: st
   return engine.getSnapshot().tokens[0]!;
 }
 
-describe("file attachments: createFileAttachments / addFiles (v1.5.0)", () => {
+describe("file attachments: createFileAttachments / addFiles", () => {
   it("createFileAttachments converts FileList-like input and is SSR/null safe", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:preview-1") }));
     expect(createFileAttachments(null)).toEqual([]);
@@ -188,7 +188,7 @@ describe("file attachments: createFileAttachments / addFiles (v1.5.0)", () => {
   });
 });
 
-describe("state.canSubmit (v1.5.0)", () => {
+describe("state.canSubmit", () => {
   it("reflects emptiness, attachments, disabled, streaming, and pending submits", async () => {
     const engine = createPromptEngine();
     expect(engine.getSnapshot().canSubmit).toBe(false);
@@ -230,7 +230,7 @@ describe("state.canSubmit (v1.5.0)", () => {
   });
 });
 
-describe("submitMode (v1.5.0)", () => {
+describe("submitMode", () => {
   function setup(props: { submitMode?: "enter" | "mod-enter" | "none"; submitOnEnter?: boolean }) {
     const onSubmit = vi.fn();
     render(
@@ -276,7 +276,7 @@ describe("submitMode (v1.5.0)", () => {
   });
 });
 
-describe("<PromptBox.SubmitButton /> and <PromptBox.AttachButton /> (v1.5.0)", () => {
+describe("<PromptBox.SubmitButton /> and <PromptBox.AttachButton />", () => {
   it("submit button is disabled when empty, submits, and turns into a stop control while streaming", () => {
     expect(PromptBox.SubmitButton).toBe(PromptBoxSubmitButton);
     const onSubmit = vi.fn();
@@ -396,7 +396,7 @@ describe("<PromptBox.SubmitButton /> and <PromptBox.AttachButton /> (v1.5.0)", (
   });
 });
 
-describe("AI SDK UI messages & inline attachment data (v1.5.0)", () => {
+describe("AI SDK UI messages & inline attachment data", () => {
   it("readFileAsDataUrl encodes bytes with the given or blob MIME type", async () => {
     const url = await readFileAsDataUrl(new Blob(["ABC"], { type: "text/plain" }));
     expect(url).toBe("data:text/plain;base64,QUJD");

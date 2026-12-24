@@ -136,7 +136,7 @@ function createFakeAdapter(isSupported = true): DictationAdapter & {
   return fake;
 }
 
-describe("audit fixes & security hardening (v1.4.0)", () => {
+describe("audit fixes & security hardening", () => {
   it("strips __proto__, constructor, and prototype keys and handles circular refs in cloneTokens and deserializeDraft", () => {
     const circular: Record<string, unknown> = { ok: true };
     circular.self = circular;
@@ -444,7 +444,7 @@ describe("audit fixes & security hardening (v1.4.0)", () => {
   });
 });
 
-describe("sent-prompt history (v1.4.0)", () => {
+describe("sent-prompt history", () => {
   it("supports maxSentHistory (including 0), consecutive dedupe, recallPreviousPrompt, recallNextPrompt, and getSentHistory copy", () => {
     const disabledHistory = createPromptEngine({ maxSentHistory: 0 });
     disabledHistory.insertText("secret");
@@ -534,7 +534,7 @@ describe("sent-prompt history (v1.4.0)", () => {
   });
 });
 
-describe("voice dictation (v1.4.0)", () => {
+describe("voice dictation", () => {
   it("handles unsupported runtimes and SSR cleanly", () => {
     expect(isWebSpeechSupported(null)).toBe(false);
     expect(isWebSpeechSupported({})).toBe(false);
@@ -709,7 +709,7 @@ describe("voice dictation (v1.4.0)", () => {
   });
 });
 
-describe("AI SDK multimodal serializers (v1.4.0)", () => {
+describe("AI SDK multimodal serializers", () => {
   const samplePayload: PromptSubmitPayload = Object.freeze({
     text: "Explain @src/app.ts",
     displayText: "Explain @app.ts",
@@ -897,7 +897,7 @@ describe("AI SDK multimodal serializers (v1.4.0)", () => {
   });
 });
 
-describe("streaming / stop ergonomics (v1.4.0)", () => {
+describe("streaming / stop ergonomics", () => {
   it("guards double submit while streaming, supports Escape -> onStop (popover first), and renders <PromptBox.StopButton />", () => {
     expect(PromptBox.StopButton).toBe(PromptBoxStopButton);
 

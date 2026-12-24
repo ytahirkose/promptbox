@@ -27,8 +27,11 @@ function run(bin, args) {
     child.on("close", (code) => resolve({ code, out, err }));
   });
 }
-const DOM2MCP = "dom2mcp/dist/cli.cjs";
-const LAYOUT_SCAN = "layout-scan/dist/cli.cjs";
+async function binOf(name) {
+  const { bin } = JSON.parse(await readFile(path.join(root, "node_modules", name, "package.json")));
+  return path.join(name, bin[name]);
+}
+const [DOM2MCP, LAYOUT_SCAN] = await Promise.all(["dom2mcp", "layout-scan"].map(binOf));
 
 const server = createServer(async (req, res) => {
   const file = new URL(req.url, "http://x").pathname === "/main.js" ? "main.js" : "index.html";

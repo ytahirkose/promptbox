@@ -20,7 +20,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("v1.7.0 attachment names", () => {
+describe("attachment names", () => {
   it("drops bidi and zero-width characters but keeps ZWJ/ZWNJ", () => {
     const spoofed = "invoice\u202egpj\u200b\u2066.zip";
     for (const out of [
@@ -42,7 +42,7 @@ describe("v1.7.0 attachment names", () => {
   });
 });
 
-describe("v1.7.0 history on soft-wrapped prompts", () => {
+describe("history on soft-wrapped prompts", () => {
   /** 20 characters per row: jsdom has no layout, so emulate the mirror's marker position. */
   function mockWrap() {
     vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (

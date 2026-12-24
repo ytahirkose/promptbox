@@ -8,9 +8,8 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     ignore:
-      # jsdom 31 breaks File/Blob handling under vitest 5.1 ("cannot read the bytes of a
-      # jsdom Blob"). Remove once vitest supports it.
-      - dependency-name: jsdom
+      # Majors are reviewed by hand (they can change the build output or the declared types).
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:

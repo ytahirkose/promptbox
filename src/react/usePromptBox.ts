@@ -10,15 +10,7 @@ import type {
   SyntheticEvent,
   TextareaHTMLAttributes,
 } from "react";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import {
   estimatePromptTokens,
   type TokenEstimate,
@@ -32,7 +24,7 @@ import {
   markEngineOwned,
   shouldSkipSyntheticFilenamePaste,
 } from "../core/paste.js";
-import { getTokenSpans, snapOffsetOutsideAtomicToken } from "../core/tokens.js";
+import { snapOffsetOutsideAtomicToken } from "../core/tokens.js";
 import type {
   ActivePreviewToken,
   AtomicToken,
@@ -43,33 +35,10 @@ import type {
   TokenPreviewRect,
   TriggerItem,
 } from "../types.js";
-
-const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-
-/** Whether the element's window reports a coarse (touch) primary pointer. */
-function isCoarsePointer(el: Element): boolean {
-  const view = el.ownerDocument?.defaultView;
-  if (!view || typeof view.matchMedia !== "function") return false;
-  try {
-    return view.matchMedia("(pointer: coarse)").matches;
-  } catch {
-    return false;
-  }
-}
-
-function hasClipboardType(data: DataTransfer | null | undefined, type: string): boolean {
-  if (!data) return false;
-  const types = data.types;
-  if (types) {
-    const list = typeof types.includes === "function" ? types : Array.from(types);
-    if (list.includes(type)) return true;
-  }
-  try {
-    return (data.getData(type) ?? "").length > 0;
-  } catch {
-    return false;
-  }
-}
+import { hasClipboardType } from "./clipboard.js";
+import { handleComposerKeyDown } from "./keyboard.js";
+import { copyRect, findTokenRect } from "./token-rect.js";
+import { useIsomorphicLayoutEffect } from "./utils.js";
 
 export interface UsePromptBoxOptions extends PromptBoxOptions {
   /** Optional externally managed `PromptEngine` instance. */
@@ -140,14 +109,6 @@ export interface UsePromptBoxReturn {
   dismissTokenPreview: () => void;
   onTokenClick: (token: AtomicToken, event: MouseEvent<HTMLElement>) => void;
   onTokenHover: (token: AtomicToken | null, event?: MouseEvent<HTMLElement>) => void;
-}
-
-/** False when a soft-wrapped line puts the two offsets on different rows of the textarea. */
-function isOnSameVisualRow(el: HTMLTextAreaElement, a: number, b: number): boolean {
-  if (a === b) return true;
-  const rowA = measureCaretCoordinates(el, a);
-  const rowB = measureCaretCoordinates(el, b);
-  return Math.abs(rowA.top - rowB.top) < rowA.height / 2;
 }
 
 /**
@@ -481,162 +442,20 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
           if (isImeComposing(e)) return;
 
           if (isDisabled) return;
-
-          const el = e.currentTarget;
-          const selStart = el.selectionStart ?? 0;
-          const selEnd = el.selectionEnd ?? selStart;
-          const mod = e.metaKey || e.ctrlKey;
-          const submitMode = engine.getSubmitMode();
-          const isSubmitCombo =
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.altKey &&
-            ((submitMode === "enter" &&
-              (mod || !engine.getOptions().newlineOnTouchEnter || !isCoarsePointer(el))) ||
-              (submitMode === "mod-enter" && mod));
-
-          // Atomic horizontal cursor navigation across mention/command/paste chips
-          if (!mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
-            // Arrow keys move visually: in right-to-left text ArrowLeft goes forward.
-            const isArrow = e.key === "ArrowLeft" || e.key === "ArrowRight";
-            const isRtl =
-              isArrow && el.ownerDocument.defaultView?.getComputedStyle(el).direction === "rtl";
-            const backwardKey = isRtl ? "ArrowRight" : "ArrowLeft";
-            if (isArrow && e.key === backwardKey && selStart > 0) {
-              const spans = getTokenSpans(state.tokens);
-              const atomicSpan = spans.find(
-                (s) => s.token.kind !== "text" && selStart > s.start && selStart <= s.end,
-              );
-              if (atomicSpan) {
-                e.preventDefault();
-                el.setSelectionRange(atomicSpan.start, atomicSpan.start);
-                engine.setCursorOffset(atomicSpan.start);
-                return;
-              }
-            }
-            if (isArrow && e.key !== backwardKey && selStart < state.displayText.length) {
-              const spans = getTokenSpans(state.tokens);
-              const atomicSpan = spans.find(
-                (s) => s.token.kind !== "text" && selStart >= s.start && selStart < s.end,
-              );
-              if (atomicSpan) {
-                e.preventDefault();
-                el.setSelectionRange(atomicSpan.end, atomicSpan.end);
-                engine.setCursorOffset(atomicSpan.end);
-                return;
-              }
-            }
-          }
-
-          if (isReadOnly) {
-            return;
-          }
-
-          if (mod && !e.altKey && e.key.toLowerCase() === "z") {
-            e.preventDefault();
-            if (e.shiftKey) {
-              engine.redo();
-            } else {
-              engine.undo();
-            }
-            return;
-          }
-          if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "y") {
-            e.preventDefault();
-            engine.redo();
-            return;
-          }
-
-          if (state.activeTrigger) {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              engine.moveActiveItem(1);
-              return;
-            }
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              engine.moveActiveItem(-1);
-              return;
-            }
-            if ((e.key === "Enter" || e.key === "Tab") && state.triggerItems.length > 0) {
-              const selected = state.triggerItems[state.activeItemIndex];
-              if (selected) {
-                e.preventDefault();
-                engine.selectTriggerItem(selected);
-                return;
-              }
-            }
-            // Popover open but nothing selectable (loading or no matches): the
-            // first Enter dismisses the trigger instead of submitting the raw
-            // `@query`; a subsequent Enter submits normally.
-            if (isSubmitCombo) {
-              e.preventDefault();
-              engine.dismissTrigger();
-              return;
-            }
-            if (e.key === "Escape") {
-              e.preventDefault();
-              engine.dismissTrigger();
-              return;
-            }
-          } else if (e.key === "Escape" && activePreviewToken) {
-            e.preventDefault();
-            setActivePreviewToken(null);
-            return;
-          } else if (e.key === "Escape" && state.isStreaming) {
-            if (engine.stop()) {
-              e.preventDefault();
-              return;
-            }
-          }
-
-          if (isSubmitCombo) {
-            e.preventDefault();
-            engine.submit();
-            return;
-          }
-
-          if (!state.activeTrigger && !mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
-            if (e.key === "ArrowUp") {
-              const before = state.displayText.slice(0, selStart);
-              if (
-                !/[\r\n]/.test(before) &&
-                isOnSameVisualRow(e.currentTarget, selStart, 0) &&
-                engine.recallPreviousPrompt()
-              ) {
-                e.preventDefault();
-                return;
-              }
-            }
-            if (e.key === "ArrowDown") {
-              const after = state.displayText.slice(selEnd);
-              if (
-                !/[\r\n]/.test(after) &&
-                isOnSameVisualRow(e.currentTarget, selEnd, state.displayText.length) &&
-                engine.recallNextPrompt()
-              ) {
-                e.preventDefault();
-                return;
-              }
-            }
-          }
-
-          if (e.key === "Backspace" && !mod && !e.altKey && selStart === selEnd) {
-            engine.setCursorOffset(selStart);
-            if (engine.isAtAtomicBoundary()) {
-              e.preventDefault();
-              engine.deleteBackward();
-            }
-            return;
-          }
-
-          if (e.key === "Delete" && !mod && !e.altKey && selStart === selEnd) {
-            engine.setCursorOffset(selStart);
-            if (engine.isBeforeAtomicBoundary()) {
-              e.preventDefault();
-              engine.deleteForward();
-            }
-          }
+          handleComposerKeyDown(e, {
+            engine,
+            state: {
+              activeItemIndex: state.activeItemIndex,
+              activeTrigger: state.activeTrigger,
+              displayText: state.displayText,
+              isStreaming: state.isStreaming,
+              tokens: state.tokens,
+              triggerItems: state.triggerItems,
+            },
+            isReadOnly,
+            isTokenPreviewOpen: activePreviewToken !== null,
+            closeTokenPreview: () => setActivePreviewToken(null),
+          });
         },
         onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => {
           userProps?.onPaste?.(e);
@@ -742,54 +561,22 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
   const inspectToken = useCallback(
     (token: AtomicToken, rect?: TokenPreviewRect) => {
       let resolvedRect: TokenPreviewRect;
-      if (rect) {
-        resolvedRect = {
-          top: rect.top,
-          left: rect.left,
-          bottom: rect.bottom,
-          right: rect.right,
-          width: rect.width,
-          height: rect.height,
-        };
+      const domRect = rect ?? findTokenRect(inputRef.current, token.id);
+      if (domRect) {
+        resolvedRect = copyRect(domRect);
       } else {
-        let domRect: DOMRect | undefined;
-        const ownerDoc =
-          inputRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-        if (ownerDoc) {
-          if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
-            domRect = ownerDoc
-              .querySelector(`[data-promptbox-token-id="${CSS.escape(token.id)}"]`)
-              ?.getBoundingClientRect();
-          } else {
-            const matched = Array.from(ownerDoc.querySelectorAll("[data-promptbox-token-id]")).find(
-              (el) => el.getAttribute("data-promptbox-token-id") === token.id,
-            );
-            domRect = matched?.getBoundingClientRect();
-          }
-        }
-        if (domRect) {
-          resolvedRect = {
-            top: domRect.top,
-            left: domRect.left,
-            bottom: domRect.bottom,
-            right: domRect.right,
-            width: domRect.width,
-            height: domRect.height,
-          };
-        } else {
-          const coords = getCaretCoordinates();
-          const top = coords?.viewportTop ?? 0;
-          const left = coords?.viewportLeft ?? 0;
-          const height = coords?.height ?? 20;
-          resolvedRect = {
-            top,
-            left,
-            bottom: top + height,
-            right: left + 80,
-            width: 80,
-            height,
-          };
-        }
+        const coords = getCaretCoordinates();
+        const top = coords?.viewportTop ?? 0;
+        const left = coords?.viewportLeft ?? 0;
+        const height = coords?.height ?? 20;
+        resolvedRect = {
+          top,
+          left,
+          bottom: top + height,
+          right: left + 80,
+          width: 80,
+          height,
+        };
       }
       setActivePreviewToken({ token, rect: resolvedRect });
     },

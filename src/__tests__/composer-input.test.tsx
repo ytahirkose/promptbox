@@ -15,8 +15,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("v1.6.0 engine fixes", () => {
-  it("B1: unsetting allowEmptySubmit (undefined) recomputes canSubmit", () => {
+describe("engine fixes", () => {
+  it("unsetting allowEmptySubmit (undefined) recomputes canSubmit", () => {
     const engine = createPromptEngine({ allowEmptySubmit: true });
     expect(engine.getSnapshot().canSubmit).toBe(true);
     engine.updateOptions({ allowEmptySubmit: undefined });
@@ -24,7 +24,7 @@ describe("v1.6.0 engine fixes", () => {
     expect(engine.submit()).toBeNull();
   });
 
-  it("B1: unsetting allowConcurrentSubmit while streaming recomputes canSubmit", () => {
+  it("unsetting allowConcurrentSubmit while streaming recomputes canSubmit", () => {
     const engine = createPromptEngine({
       isStreaming: true,
       allowConcurrentSubmit: true,
@@ -35,7 +35,7 @@ describe("v1.6.0 engine fixes", () => {
     expect(engine.getSnapshot().canSubmit).toBe(false);
   });
 
-  it("B1: removing the allowEmptySubmit prop disables <SubmitButton>", () => {
+  it("removing the allowEmptySubmit prop disables <SubmitButton>", () => {
     const { rerender } = render(
       <PromptBox allowEmptySubmit>
         <PromptBox.Input aria-label="prompt" />
@@ -54,13 +54,13 @@ describe("v1.6.0 engine fixes", () => {
   });
 });
 
-describe("v1.6.0 trigger detection", () => {
+describe("trigger detection", () => {
   const triggers = [
     { char: "@", items: [] },
     { char: "/", items: [] },
   ];
 
-  it("B5: stays linear on long text full of non-boundary trigger characters", () => {
+  it("stays linear on long text full of non-boundary trigger characters", () => {
     const text = "x@".repeat(100_000);
     const start = performance.now();
     for (let i = 0; i < 20; i++) {
@@ -69,7 +69,7 @@ describe("v1.6.0 trigger detection", () => {
     expect(performance.now() - start).toBeLessThan(250);
   });
 
-  it("B5: keeps existing semantics for boundary, paths, emails and multi-char triggers", () => {
+  it("keeps existing semantics for boundary, paths, emails and multi-char triggers", () => {
     expect(detectActiveTrigger("hi @ap", triggers)?.query).toBe("ap");
     expect(detectActiveTrigger("a@b @c", triggers)?.query).toBe("c");
     expect(detectActiveTrigger("user@example.com", triggers)).toBeNull();
@@ -85,8 +85,8 @@ describe("v1.6.0 trigger detection", () => {
   });
 });
 
-describe("v1.6.0 React controls", () => {
-  it("B2: <AttachButton> follows accept / maxFiles prop changes", () => {
+describe("React controls", () => {
+  it("<AttachButton> follows accept / maxFiles prop changes", () => {
     const { rerender, container } = render(
       <PromptBox accept="image/*">
         <PromptBox.AttachButton />
@@ -104,7 +104,7 @@ describe("v1.6.0 React controls", () => {
     expect(input.multiple).toBe(false);
   });
 
-  it("B2: usePromptBox exposes render-time options", () => {
+  it("usePromptBox exposes render-time options", () => {
     let seen: Readonly<PromptBoxOptions> | null = null;
     const { rerender } = render(
       <PromptBox maxFiles={2}>
@@ -126,7 +126,7 @@ describe("v1.6.0 React controls", () => {
     expect(seen!.maxFiles).toBe(5);
   });
 
-  it("B6: readOnly blocks UI submit (SubmitButton + Enter) but not engine.submit()", () => {
+  it("readOnly blocks UI submit (SubmitButton + Enter) but not engine.submit()", () => {
     const onSubmit = vi.fn();
     render(
       <PromptBox readOnly value="hello" onSubmit={onSubmit}>
@@ -146,7 +146,7 @@ describe("v1.6.0 React controls", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("B6: readOnly still allows the Stop action while streaming", () => {
+  it("readOnly still allows the Stop action while streaming", () => {
     const onStop = vi.fn();
     render(
       <PromptBox readOnly isStreaming onStop={onStop}>
@@ -159,7 +159,7 @@ describe("v1.6.0 React controls", () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it("F10: SubmitButton refocuses the textarea after a click (opt-out with refocusInput={false})", () => {
+  it("SubmitButton refocuses the textarea after a click (opt-out with refocusInput={false})", () => {
     const { unmount } = render(
       <PromptBox value="hello">
         <PromptBox.Input aria-label="prompt" />
@@ -199,8 +199,8 @@ function officeClipboard(text: string, file: File) {
   };
 }
 
-describe("v1.6.0 paste & files", () => {
-  it("B7: pasteFilesWithText='prefer-text' drops the rendered image of office pastes", () => {
+describe("paste & files", () => {
+  it("pasteFilesWithText='prefer-text' drops the rendered image of office pastes", () => {
     const img = new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" });
     let state: PromptEngineState | null = null;
     render(
@@ -218,7 +218,7 @@ describe("v1.6.0 paste & files", () => {
     expect(state!.displayText).toBe("a\tb\n1\t2");
   });
 
-  it("B7: default 'both' keeps the image and the text", () => {
+  it("default 'both' keeps the image and the text", () => {
     const img = new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" });
     let state: PromptEngineState | null = null;
     render(
@@ -236,7 +236,7 @@ describe("v1.6.0 paste & files", () => {
     expect(state!.displayText).toBe("a\tb");
   });
 
-  it("B7: prefer-text keeps image-only pastes (screenshots)", () => {
+  it("prefer-text keeps image-only pastes (screenshots)", () => {
     const img = new File([new Uint8Array([1])], "image.png", { type: "image/png" });
     let state: PromptEngineState | null = null;
     render(
@@ -258,7 +258,7 @@ describe("v1.6.0 paste & files", () => {
     expect(state!.attachments).toHaveLength(1);
   });
 
-  it("F12: infers MIME type from the extension only when File.type is empty", () => {
+  it("infers MIME type from the extension only when File.type is empty", () => {
     expect(inferMimeTypeFromName("notes.MD")).toBe("text/markdown");
     expect(inferMimeTypeFromName("data.csv")).toBe("text/csv");
     expect(inferMimeTypeFromName(".env")).toBeUndefined();
@@ -277,7 +277,7 @@ describe("v1.6.0 paste & files", () => {
     );
   });
 
-  it("F12: engine.addFiles honours inferMimeType and accept by MIME", () => {
+  it("engine.addFiles honours inferMimeType and accept by MIME", () => {
     const onFileRejected = vi.fn();
     const engine = createPromptEngine({ accept: "text/*", onFileRejected });
     engine.addFiles([new File(["# hi"], "notes.md", { type: "" })]);
@@ -289,7 +289,7 @@ describe("v1.6.0 paste & files", () => {
   });
 });
 
-describe("v1.6.0 keyboard", () => {
+describe("keyboard", () => {
   function stubPointer(coarse: boolean) {
     vi.stubGlobal(
       "matchMedia",
@@ -303,7 +303,7 @@ describe("v1.6.0 keyboard", () => {
     window.matchMedia = globalThis.matchMedia;
   }
 
-  it("F9: newlineOnTouchEnter makes Enter a newline on coarse pointers only", () => {
+  it("newlineOnTouchEnter makes Enter a newline on coarse pointers only", () => {
     stubPointer(true);
     const onSubmit = vi.fn();
     render(
@@ -319,7 +319,7 @@ describe("v1.6.0 keyboard", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("F9: newlineOnTouchEnter is a no-op on fine pointers", () => {
+  it("newlineOnTouchEnter is a no-op on fine pointers", () => {
     stubPointer(false);
     const onSubmit = vi.fn();
     render(
@@ -331,7 +331,7 @@ describe("v1.6.0 keyboard", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("C1: blur clears a stuck IME composing flag", () => {
+  it("blur clears a stuck IME composing flag", () => {
     const onSubmit = vi.fn();
     render(
       <PromptBox value="hello" onSubmit={onSubmit}>

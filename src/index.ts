@@ -77,27 +77,34 @@ export {
   type AnthropicDocumentBlock,
   type AnthropicImageBlock,
   type AnthropicTextBlock,
-  type AttachmentUploadResult,
+  toAnthropicContentBlocks,
+} from "./core/serializers/anthropic.js";
+export {
   type OpenAIContentPart,
   type OpenAIFileContentPart,
   type OpenAIImageUrlContentPart,
+  type OpenAITextContentPart,
+  toOpenAIContentParts,
+} from "./core/serializers/openai-chat.js";
+export {
   type OpenAIResponsesContentPart,
   type OpenAIResponsesInputFile,
   type OpenAIResponsesInputImage,
   type OpenAIResponsesInputText,
-  type OpenAITextContentPart,
-  type PromptSerializerInput,
-  type PromptSerializerOptions,
+  toOpenAIResponsesContent,
+} from "./core/serializers/openai-responses.js";
+export {
+  type AttachmentUploadResult,
   type ReadAttachmentsAsDataUrlsOptions,
   readAttachmentsAsDataUrls,
   readFileAsDataUrl,
-  toAnthropicContentBlocks,
-  toOpenAIContentParts,
-  toOpenAIResponsesContent,
-  toVercelAIMessage,
-  toVercelAIUIMessage,
   type UploadAttachmentsOptions,
   uploadAttachments,
+} from "./core/serializers/transfer.js";
+export type { PromptSerializerInput, PromptSerializerOptions } from "./core/serializers/types.js";
+export {
+  toVercelAIMessage,
+  toVercelAIUIMessage,
   type VercelAIContentPart,
   type VercelAIFilePart,
   type VercelAIImagePart,
@@ -109,30 +116,34 @@ export {
   type VercelAIUIMessagePart,
   type VercelAIUITextPart,
   type VercelAIUserMessage,
-} from "./core/serializers.js";
+} from "./core/serializers/vercel-ai.js";
+export {
+  deleteBackward,
+  deleteForward,
+  expandPasteToken,
+  insertText,
+  insertToken,
+  removeToken,
+} from "./core/token-edits.js";
+export {
+  reconcileSerializedChange,
+  reconcileTextChange,
+} from "./core/token-reconcile.js";
 export {
   cloneToken,
   cloneTokens,
   countLines,
   createId,
   createTextToken,
-  deleteBackward,
-  deleteForward,
-  expandPasteToken,
   getCursorFromTextOffset,
   getCursorTextOffset,
   getDisplayText,
   getTokenDisplayText,
   getTokenSerializedText,
   getTokenSpans,
-  insertText,
-  insertToken,
   isCursorAfterAtomicToken,
   isCursorBeforeAtomicToken,
   normalizeTokens,
-  reconcileSerializedChange,
-  reconcileTextChange,
-  removeToken,
   serializeTokens,
   snapOffsetOutsideAtomicToken,
   type TokenSpan,

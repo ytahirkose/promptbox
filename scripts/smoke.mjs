@@ -40,6 +40,7 @@ for (const [name, mod] of [
   ["cjs", cjsReact],
 ]) {
   assert.equal(typeof mod.PromptBox, "object", `${name}: PromptBox`);
+  assert.equal(mod.PromptBox.Input.displayName, "PromptBox.Input", `${name}: displayName`);
   assert.equal(typeof mod.usePromptBox, "function", `${name}: usePromptBox`);
   assert.equal(typeof mod.PromptBox.SubmitButton, "object", `${name}: SubmitButton`);
 }

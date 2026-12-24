@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
@@ -23,10 +23,6 @@
     }
   },
   "overrides": [
-    {
-      "includes": ["src/core/serializers.ts"],
-      "linter": { "rules": { "suspicious": { "noControlCharactersInRegex": "off" } } }
-    },
     {
       "includes": ["src/__tests__/**"],
       "linter": { "rules": { "correctness": { "noComponentHookFactories": "off" } } }
