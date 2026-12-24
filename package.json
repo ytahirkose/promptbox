@@ -1,6 +1,6 @@
 {
   "name": "promptbox",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "Zero-dependency headless React AI prompt composer: @mentions, /commands, paste-collapse, attachments, voice, send/stop, IME safety, and Vercel AI SDK / OpenAI / Anthropic / MCP serializers.",
   "type": "module",
   "main": "./dist/index.cjs",

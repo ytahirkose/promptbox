@@ -850,11 +850,22 @@ export class PromptEngine {
     if (isPasteAttachment(target)) {
       this.pushUndoSnapshot();
     } else {
-      revokeAttachmentPreviewUrl(target);
+      // A pending submit's payload may still use the URL; the app then owns its release.
+      releaseRefusedPreviews(
+        [target],
+        [...this.attachments.filter((a) => a.id !== id), ...this.pendingAttachments()],
+      );
     }
 
     this.attachments = this.attachments.filter((a) => a.id !== id);
     this.commit();
+  }
+
+  /** Attachments of every submit that has not settled yet. */
+  private pendingAttachments(): PromptAttachment[] {
+    const pending: PromptAttachment[] = [];
+    for (const list of this.pendingSubmitAttachments) pending.push(...list);
+    return pending;
   }
 
   /**
@@ -866,12 +877,10 @@ export class PromptEngine {
     refused: readonly PromptAttachment[],
     kept: readonly PromptAttachment[],
   ): void {
-    const pending: PromptAttachment[] = [];
-    for (const list of this.pendingSubmitAttachments) pending.push(...list);
     const appOwnsPreviews = this.options.revokePreviewUrlsOnSubmit === false;
     releaseRefusedPreviews(
       refused,
-      [...kept, ...pending],
+      [...kept, ...this.pendingAttachments()],
       (item) => !appOwnsPreviews || isEngineOwned(item),
     );
   }
@@ -1076,15 +1085,14 @@ export class PromptEngine {
 
     const revokeSubmittedPreviews = () => {
       if (!shouldClear || this.options.revokePreviewUrlsOnSubmit === false) return;
-      for (const att of savedAttachments) {
-        // Never revoke a preview that is still displayed in the composer.
-        if (!this.attachments.includes(att)) {
-          revokeAttachmentPreviewUrl(att);
-        }
-      }
+      // Never revoke a URL that is still used by the composer (also through a copy of the
+      // attachment) or by another pending submit.
+      releaseRefusedPreviews(savedAttachments, [...this.attachments, ...this.pendingAttachments()]);
     };
 
     const reportFailure = (failure: PromptSubmitFailure) => {
+      // Not restored: the failed payload is the only holder, so its previews belong to the app.
+      if (shouldClear && !failure.restored) releaseEngineOwnership(savedAttachments);
       const handler = this.options.onSubmitError;
       if (handler) {
         handler(failure);
