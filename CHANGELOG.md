@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-25
+
+### Documentation
+- Streamlined `README.md` for concise scannability.
+
 ## [1.8.2] - 2026-12-25
 
 ### Changed

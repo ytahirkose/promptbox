@@ -1,4 +1,4 @@
-# promptbox (v1.8.2)
+# promptbox (v1.8.3)
 
 > Zero-dependency headless AI prompt composer (~23 KB min+gzip core / ~27.2 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
 
@@ -46,7 +46,7 @@
 
 - `canSubmit` (disabled/readOnly/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
 
-## Quick React Example (v1.8.2, Vercel AI SDK `useChat`)
+## Quick React Example (v1.8.3, Vercel AI SDK `useChat`)
 
 ```tsx
 import { useChat } from "@ai-sdk/react";
