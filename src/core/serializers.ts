@@ -389,18 +389,18 @@ function base64ToBytes(b64: string): Uint8Array | null {
   }
 }
 
-/**
- * Strip ANSI/VT escape sequences (colour codes in `.log` files, terminal output): 7-bit
- * `ESC`-introduced sequences and the 8-bit C1 forms CSI (U+009B) and OSC (U+009D). OSC
- * bodies stop at the next introducer, so the scan stays linear.
- */
-const ANSI_ESCAPE_RE =
-  // eslint-disable-next-line no-control-regex
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])|\u009b[0-?]*[ -/]*[@-~]|\u009d[^\u0007\u001b\u009b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/g;
+/** Strip 7-bit ANSI/VT escape sequences (colour codes in `.log` files, terminal output). */
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
 
-function hasEscapeIntroducer(text: string): boolean {
-  return text.indexOf("\u001b") !== -1 || text.indexOf("\u009b") !== -1 || text.indexOf("\u009d") !== -1;
-}
+/**
+ * C1 control characters (U+0080–009F). In decoded text they are invisible noise, most
+ * often from UTF-8 that was double-encoded through Latin-1 (`“` → `â€œ`, `ś` → `Å\u009b`),
+ * so 8-bit CSI/OSC sequences are NOT parsed (that would delete the user's text): only
+ * the C1 characters themselves are removed. Removing them also means they cannot hide
+ * a closing `</file` tag.
+ */
+const C1_CONTROL_RE = /[\u0080-\u009f]/g;
 
 /** Share of stray control characters (or decoder replacement characters) tolerated before a file counts as binary. */
 const MAX_CONTROL_CHAR_RATIO = 0.02;
@@ -409,11 +409,14 @@ const MAX_CONTROL_CHAR_RATIO = 0.02;
  * Make decoded text safe to inline, or return `null` when it looks binary.
  * NUL always means binary. Other stray C0 controls (and U+FFFD when the decoder
  * was not in fatal mode) are tolerated up to a small ratio and then removed;
- * ANSI escape sequences are stripped first.
+ * 7-bit ANSI escape sequences and C1 control characters are stripped first.
  */
 function cleanDecodedText(text: string, replacementMeansInvalid: boolean): string | null {
   if (text.indexOf("\u0000") !== -1) return null;
-  const withoutAnsi = hasEscapeIntroducer(text) ? text.replace(ANSI_ESCAPE_RE, "") : text;
+  const withoutEscapes = text.indexOf("\u001b") === -1 ? text : text.replace(ANSI_ESCAPE_RE, "");
+  const withoutAnsi = /[\u0080-\u009f]/.test(withoutEscapes)
+    ? withoutEscapes.replace(C1_CONTROL_RE, "")
+    : withoutEscapes;
   let bad = 0;
   for (let i = 0; i < withoutAnsi.length; i++) {
     const code = withoutAnsi.charCodeAt(i);
