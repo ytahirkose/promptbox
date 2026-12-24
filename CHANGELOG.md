@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-24
+
+### Fixed
+- **Selecting text in `<PromptBox.Input>` collapsed to a caret** whenever the start of the selection moved: Shift+Arrow backwards, Cmd/Ctrl+A, double-click and right-to-left dragging, so select-all and type or Backspace did not replace the text. Present since the first release.
+- In right-to-left inputs `ArrowLeft`/`ArrowRight` crossed chips in the wrong direction (`ArrowLeft` could not get past a chip).
+- An unsent draft was lost after recalling a sent prompt and editing it. Undo now returns to the recalled prompt and then to the draft.
+- Redo survived an edit made within 600 ms of an undo and could overwrite it.
+- Removing a chip that sits before the caret moved the caret to different text.
+- `engine.loadDraft(object)` with malformed tokens threw and could leave the engine unusable; malformed entries are now dropped, as for JSON drafts.
+- Attachments whose type has parameters (`text/plain;charset=utf-8`) were not read or inlined. **Output change**: `mediaType`/`mimeType` no longer carry parameters.
+- History recall on textareas that do not wrap (`wrap="off"`, `white-space: pre`), a 1.7.0 regression.
+- Truncated MCP labels no longer end in half an emoji.
+
+### Security
+- `toOpenAIContentParts`: a hosted attachment URL inside `[Attached file: …]` is percent-encoded when it contains brackets, spaces or non-ASCII characters, so it cannot close the placeholder and continue as prompt text.
+- Attachment names shown by `<PromptBox.Attachments>` and used in rejection and upload error messages are cleaned like the names sent to models; 1.7.0 covered only the serializers.
+- Malformed media types become `application/octet-stream` instead of being passed through.
+- Trigger search with a very long query over many items no longer lowercases the query once per item.
+
+### Changed
+- Build: the `"use client"` post-processing step is gone (tsdown keeps the directive); the dist smoke test checks it. Stricter TypeScript flags (`noUncheckedIndexedAccess`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, …).
+
 ## [1.7.0] - 2026-12-24
 
 ### Fixed

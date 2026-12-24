@@ -30,6 +30,7 @@ import {
 } from "../core/dictation.js";
 import { isPasteAttachment } from "../core/paste.js";
 import { getTokenDisplayText, getTokenSpans } from "../core/tokens.js";
+import { attachmentLabel } from "../core/unicode.js";
 import { sanitizeUrl } from "../core/url.js";
 import type {
   AtomicToken,
@@ -1012,6 +1013,7 @@ const PromptBoxAttachments = forwardRef<HTMLDivElement, PromptBoxAttachmentsProp
             );
           }
 
+          const name = attachmentLabel(att.name);
           const safePreviewUrl = sanitizeUrl(att.previewUrl, {
             allowBlob: true,
             imageOnlyData: true,
@@ -1020,12 +1022,12 @@ const PromptBoxAttachments = forwardRef<HTMLDivElement, PromptBoxAttachmentsProp
           return (
             <span key={att.id} data-token-kind="attachment">
               {safePreviewUrl ? (
-                <img src={safePreviewUrl} alt={att.name} data-attachment-preview="true" />
+                <img src={safePreviewUrl} alt={name} data-attachment-preview="true" />
               ) : null}
-              <span>{att.name}</span>
+              <span>{name}</span>
               <button
                 type="button"
-                aria-label={`Remove ${att.name}`}
+                aria-label={`Remove ${name}`}
                 onClick={() => ctx.removeAttachment(att.id)}
               >
                 ×

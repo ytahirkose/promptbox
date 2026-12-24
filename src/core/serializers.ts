@@ -10,7 +10,7 @@ import type {
 } from "../types.js";
 import { normalizeLimit } from "./limits.js";
 import { isFileAttachment, isPasteAttachment } from "./paste.js";
-import { isBidiControl, isControlCode, isInvisible, KEPT_IN_DISPLAY_TEXT } from "./unicode.js";
+import { attachmentLabel, cleanLabel } from "./unicode.js";
 import { parseBase64DataUrl, sanitizeUrl, stripSchemeObfuscation } from "./url.js";
 
 /** Input shape accepted by multimodal prompt serializers. */
@@ -240,37 +240,17 @@ function placeholderLabel(name: string): string {
   return name.replace(/\[/g, "(").replace(/\]/g, ")");
 }
 
-/**
- * Single-line label for prompt text (placeholders, `<file name>`, titles): C0/DEL/C1 and bidi
- * controls and the Unicode line/paragraph separators become one space (a name such as
- * `invoice\u202Egpj.exe` must not display as `invoiceexe.jpg`); other invisible characters are
- * removed, except joiners and emoji presentation selectors.
- */
-function cleanLabel(text: string): string {
-  let out = "";
-  let prevSpace = false;
-  for (const ch of text) {
-    const code = ch.codePointAt(0)!;
-    if (isControlCode(code) || isBidiControl(code) || code === 0x2028 || code === 0x2029) {
-      if (!prevSpace) {
-        out += " ";
-        prevSpace = true;
-      }
-    } else if (KEPT_IN_DISPLAY_TEXT.has(code) || !isInvisible(code, ch)) {
-      out += ch;
-      prevSpace = false;
-    }
-  }
-  return out.trim();
-}
-
-/** Attachment name as it leaves the library (placeholders, wrappers, titles, `filename` fields). */
 function fileLabel(file: FileAttachment): string {
-  return cleanLabel(file.name) || "attachment";
+  return attachmentLabel(file.name);
 }
 
+/** `type/subtype`, or a wildcard / top-level type (`image/*`, `image`) as the AI SDK accepts. */
+const MEDIA_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}(?:\/[a-z0-9*][a-z0-9!#$&^_.+-]{0,126})?$/;
+
+/** Media type without parameters (`text/plain;charset=utf-8` -> `text/plain`). */
 function getFileMimeType(file: FileAttachment): string {
-  return (file.type || "application/octet-stream").trim().toLowerCase();
+  const mime = (file.type || "").split(";", 1)[0]!.trim().toLowerCase();
+  return MEDIA_TYPE_RE.test(mime) ? mime : "application/octet-stream";
 }
 
 function isImageAttachment(file: FileAttachment): boolean {
@@ -383,7 +363,6 @@ function base64ToBytes(b64: string): Uint8Array | null {
 }
 
 /** Strip 7-bit ANSI/VT escape sequences (colour codes in `.log` files, terminal output). */
-// eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE_RE =
   /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
 
@@ -424,7 +403,6 @@ function cleanDecodedText(text: string, replacementMeansInvalid: boolean): strin
   }
   if (bad === 0) return withoutAnsi;
   if (bad / Math.max(1, withoutAnsi.length) > MAX_CONTROL_CHAR_RATIO) return null;
-  // eslint-disable-next-line no-control-regex
   return withoutAnsi.replace(/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/g, "");
 }
 
@@ -635,9 +613,23 @@ function formatFilePlaceholder(file: FileAttachment): string {
   return `[Attached file: ${placeholderLabel(fileLabel(file))} (${placeholderMime(file)})]`;
 }
 
+/** URL shown inside a bracketed placeholder: it must not close the bracket or add a line. */
+function placeholderUrl(url: string): string {
+  if (/^[\x21-\x5a\x5c\x5e-\x7e]*$/.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    const tail = parsed.pathname + parsed.search + parsed.hash;
+    // Brackets are only legal in an IPv6 host, which stays as it is.
+    const head = parsed.href.slice(0, parsed.href.length - tail.length);
+    return head + tail.replace(/\[/g, "%5B").replace(/\]/g, "%5D");
+  } catch {
+    return encodeURI(url).replace(/\[/g, "%5B").replace(/\]/g, "%5D");
+  }
+}
+
 function handleUnsafeUrl(file: FileAttachment, options: PromptSerializerOptions): string | null {
   const mode = options.onUnsafeUrl ?? "omit";
-  const name = cleanLabel(file.name) || "attachment";
+  const name = fileLabel(file);
   if (mode === "throw") {
     throw new TypeError(`Rejected unsafe attachment URL for "${name}".`);
   }
@@ -817,7 +809,7 @@ export function toOpenAIContentParts(
       const mime = placeholderMime(att);
       parts.push({
         type: "text",
-        text: `[Attached file: ${name} (${mime}): ${resolved.url}]`,
+        text: `[Attached file: ${name} (${mime}): ${placeholderUrl(resolved.url)}]`,
       });
     }
   }
@@ -1313,7 +1305,7 @@ export async function uploadAttachments<T extends PromptSerializerInput>(
         if (!safe) {
           options.onError?.(
             att,
-            new TypeError(`Upload returned no safe http(s) URL for "${att.name}".`),
+            new TypeError(`Upload returned no safe http(s) URL for "${fileLabel(att)}".`),
           );
           return att;
         }

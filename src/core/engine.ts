@@ -16,7 +16,7 @@ import type {
   TriggerItem,
   TriggerMatch,
 } from "../types.js";
-import { deserializeDraft, limitTokenDataDepth, type SerializedPromptDraft } from "./draft.js";
+import { deserializeDraft, type SerializedPromptDraft, validateDraftObject } from "./draft.js";
 import { PromptHistory, UndoStack } from "./history.js";
 import {
   analyzePaste,
@@ -631,8 +631,15 @@ export class PromptEngine {
     }
     this.pushUndoSnapshot();
     const prevOffset = getCursorTextOffset(this.tokens, this.cursor);
+    // Keep the caret on the same text: discount removed characters that were before it.
+    let offset = prevOffset;
+    for (const span of getTokenSpans(this.tokens)) {
+      if (span.token.id === tokenId && span.token.kind !== "text" && span.start < prevOffset) {
+        offset -= Math.min(span.end, prevOffset) - span.start;
+      }
+    }
     this.tokens = next;
-    this.cursor = getCursorFromTextOffset(next, Math.min(prevOffset, getDisplayText(next).length));
+    this.cursor = getCursorFromTextOffset(next, Math.min(offset, getDisplayText(next).length));
     this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
@@ -887,6 +894,8 @@ export class PromptEngine {
     this.tokens = cloneTokens(prev.tokens);
     this.cursor = { ...prev.cursor };
     this.attachments = mergeAttachmentsForSnapshot(this.attachments, prev);
+    this.lastTextEditTime = 0;
+    this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
     return true;
@@ -900,6 +909,8 @@ export class PromptEngine {
     this.tokens = cloneTokens(next.tokens);
     this.cursor = { ...next.cursor };
     this.attachments = mergeAttachmentsForSnapshot(this.attachments, next);
+    this.lastTextEditTime = 0;
+    this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
     return true;
@@ -908,8 +919,14 @@ export class PromptEngine {
   /** Navigate backward through submitted prompt history (preserving current structured draft). */
   historyUp(): boolean {
     if (this.options.disabled || this.options.readOnly) return false;
+    const leavesDraft = this.promptHistory.getIndex() === -1;
     const entry = this.promptHistory.navigateUpTokens(this.tokens);
     if (entry === null) return false;
+    if (leavesDraft) {
+      // Editing the recalled prompt drops the saved draft: keep it reachable through undo.
+      this.pushUndoSnapshot();
+      this.lastTextEditTime = 0;
+    }
     this.tokens = entry;
     this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
     this.evaluateTrigger(true);
@@ -1234,10 +1251,10 @@ export class PromptEngine {
   loadDraft(draft: SerializedPromptDraft | string | null | undefined): boolean {
     const parsed = typeof draft === "string" ? deserializeDraft(draft) : (draft ?? null);
     if (!parsed || !Array.isArray(parsed.tokens)) return false;
-    // A draft object skips `deserializeDraft`: bound its metadata depth the same way.
-    this.setTokens(typeof draft === "string" ? parsed.tokens : limitTokenDataDepth(parsed.tokens), {
-      pasteAttachments: Array.isArray(parsed.pasteAttachments) ? parsed.pasteAttachments : [],
-    });
+    // A draft object skips `deserializeDraft`: drop malformed entries and bound its depth here.
+    const { tokens, pasteAttachments } =
+      typeof draft === "string" ? parsed : validateDraftObject(parsed);
+    this.setTokens(tokens, { pasteAttachments });
     return true;
   }
 

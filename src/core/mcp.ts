@@ -1,6 +1,12 @@
 import type { PromptSubmitPayload, PromptToken, TriggerItem } from "../types.js";
 import { normalizeLimit } from "./limits.js";
-import { isBidiControl, isControlCode, isInvisible, KEPT_IN_DISPLAY_TEXT } from "./unicode.js";
+import {
+  isBidiControl,
+  isControlCode,
+  isInvisible,
+  KEPT_IN_DISPLAY_TEXT,
+  sliceCodePoints,
+} from "./unicode.js";
 
 /**
  * Structural shape of an MCP prompt (`prompts/list` result item). No dependency on
@@ -83,7 +89,7 @@ function cleanText(value: unknown, max: number): string | undefined {
   let out = "";
   let prevSpace = false;
   // Bound the work on untrusted, possibly huge server strings before scanning.
-  const input = value.length > max * 4 + 16 ? value.slice(0, max * 4 + 16) : value;
+  const input = value.length > max * 4 + 16 ? sliceCodePoints(value, max * 4 + 16) : value;
   for (const ch of input) {
     const code = ch.codePointAt(0)!;
     if (isControlCode(code) || isBidiControl(code) || /\s/.test(ch)) {
@@ -102,7 +108,7 @@ function cleanText(value: unknown, max: number): string | undefined {
   out = out.trim();
   if (out.length === 0) return undefined;
   const limit = Math.max(1, Math.floor(max));
-  return out.length > limit ? `${out.slice(0, Math.max(1, limit - 1))}…` : out;
+  return out.length > limit ? `${sliceCodePoints(out, Math.max(1, limit - 1))}…` : out;
 }
 
 function unwrapList<T>(input: unknown, key: string): T[] {

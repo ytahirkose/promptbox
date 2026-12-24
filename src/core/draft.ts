@@ -144,10 +144,8 @@ function isTooDeep(value: unknown, depth: number, seen: Set<object>): boolean {
 /**
  * Drop `meta`/`data` nested more than 100 levels deep from caller-provided tokens
  * (e.g. a draft object passed to `engine.loadDraft`), keeping the tokens and their text.
- *
- * @internal
  */
-export function limitTokenDataDepth(tokens: readonly PromptToken[]): PromptToken[] {
+function limitTokenDataDepth(tokens: readonly PromptToken[]): PromptToken[] {
   return tokens.map((token) => {
     if (!token || typeof token !== "object" || token.kind === "text") return token;
     const record = token as PromptToken & { meta?: unknown; data?: unknown };
@@ -313,6 +311,39 @@ function sanitizeDeserializedPasteAttachment(raw: unknown): PasteAttachment | nu
     charCount,
     pasteKind: raw.pasteKind,
     content: raw.content,
+  };
+}
+
+/**
+ * Validate a caller-provided draft object (`engine.loadDraft`): malformed tokens and pastes are
+ * dropped, as in `deserializeDraft`, but `meta`/`data` values are kept as they are.
+ *
+ * @internal
+ */
+export function validateDraftObject(draft: SerializedPromptDraft): {
+  tokens: PromptToken[];
+  pasteAttachments: PasteAttachment[];
+} {
+  const tokens: PromptToken[] = [];
+  for (const raw of draft.tokens as readonly unknown[]) {
+    if (!raw || typeof raw !== "object") continue;
+    const { meta, data, ...fields } = raw as Record<string, unknown>;
+    const token = sanitizeDeserializedToken(fields);
+    if (!token) continue;
+    tokens.push({
+      ...token,
+      ...(token.kind !== "text" && meta && typeof meta === "object" ? { meta } : {}),
+      ...(token.kind !== "text" && data && typeof data === "object" ? { data } : {}),
+    } as PromptToken);
+  }
+  const pastes: readonly unknown[] = Array.isArray(draft.pasteAttachments)
+    ? draft.pasteAttachments
+    : [];
+  return {
+    tokens: limitTokenDataDepth(tokens),
+    pasteAttachments: pastes
+      .map(sanitizeDeserializedPasteAttachment)
+      .filter((att): att is PasteAttachment => att !== null),
   };
 }
 

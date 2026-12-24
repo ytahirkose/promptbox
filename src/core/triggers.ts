@@ -89,10 +89,11 @@ function isWordBoundary(target: string, index: number): boolean {
 }
 
 /** Score a candidate string against a query (higher is better, `-Infinity` = no match). */
-function scoreCandidate(target: string, query: string): number {
+function scoreCandidate(target: string, query: string, lowerQuery: string): number {
   if (!target) return -Infinity;
   const lowerTarget = target.toLowerCase();
-  const lowerQuery = query.toLowerCase();
+  // Every match needs all query characters (also keeps a huge query cheap).
+  if (lowerQuery.length > lowerTarget.length) return -Infinity;
 
   if (lowerTarget === lowerQuery) {
     return 10_000 + (target === query ? 50 : 0);
@@ -151,20 +152,21 @@ export function fuzzyFilterItems(
     return items.slice(0, limit);
   }
 
+  const lowerQuery = trimmed.toLowerCase();
   const scored: Array<{ item: TriggerItem; score: number; index: number }> = [];
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    let bestScore = scoreCandidate(item.label, trimmed);
+    let bestScore = scoreCandidate(item.label, trimmed, lowerQuery);
 
-    const valueScore = scoreCandidate(item.value, trimmed);
+    const valueScore = scoreCandidate(item.value, trimmed, lowerQuery);
     if (valueScore - 10 > bestScore) {
       bestScore = valueScore - 10;
     }
 
     if (item.keywords) {
       for (const kw of item.keywords) {
-        const kwScore = scoreCandidate(kw, trimmed);
+        const kwScore = scoreCandidate(kw, trimmed, lowerQuery);
         if (kwScore - 25 > bestScore) {
           bestScore = kwScore - 25;
         }

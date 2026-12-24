@@ -1,6 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
 import { defineConfig } from "tsdown";
 
+// The `"use client"` directive of src/react/index.ts is kept at byte 0 of dist/react.{js,cjs};
+// scripts/smoke.mjs checks it.
 export default defineConfig({
   entry: {
     index: "src/index.ts",
@@ -16,16 +17,4 @@ export default defineConfig({
   treeshake: true,
   fixedExtension: false,
   deps: { neverBundle: ["react", "react-dom"] },
-  async onSuccess() {
-    for (const file of ["dist/react.js", "dist/react.cjs"]) {
-      const content = await readFile(file, "utf8");
-      if (!content.startsWith('"use client";')) {
-        await writeFile(file, `"use client";\n${content}`, "utf8");
-        const mapFile = `${file}.map`;
-        const map = JSON.parse(await readFile(mapFile, "utf8")) as { mappings: string };
-        map.mappings = `;${map.mappings}`;
-        await writeFile(mapFile, JSON.stringify(map), "utf8");
-      }
-    }
-  },
 });

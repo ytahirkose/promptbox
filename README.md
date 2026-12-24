@@ -1,6 +1,6 @@
 # promptbox
 
-Zero-dependency headless AI prompt composer (~21.6 KB core / ~25.5 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
+Zero-dependency headless AI prompt composer (~22.1 KB core / ~26.0 KB React min+gzip, tree-shakeable) — no TipTap, no Lexical, no `contentEditable` bugs.
 
 [![npm version](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![Live Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
@@ -22,7 +22,7 @@ AI coding agents: [`llms.txt`](https://ytahirkose.github.io/promptbox/llms.txt) 
 
 ---
 
-## Quick Start (v1.7.0) — with Vercel AI SDK `useChat`
+## Quick Start (v1.7.1) — with Vercel AI SDK `useChat`
 
 ```tsx
 "use client";
@@ -114,7 +114,7 @@ Structural types only (no MCP SDK dependency). Names and descriptions from MCP s
 | Capability | `promptbox` v1.6 | `assistant-ui` | Vercel AI Elements | `prompt-area` | TipTap / Lexical |
 | --- | --- | --- | --- | --- | --- |
 | Runtime dependencies | **0** | Multiple | Radix / shadcn / UI deps | 0 | Heavy editor tree |
-| Bundle size (min+gzip) | **~21.6 KB core / ~25.5 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
+| Bundle size (min+gzip) | **~22.1 KB core / ~26.0 KB React (tree-shakeable)** | Larger runtime | Template/UI stack | — | ~90–284 KB |
 | Framework-agnostic engine | **Yes (`promptbox`)** | React-centric | React / Next.js | React | Partially headless |
 | Inline `@mentions` / `/commands` | **Yes (boundary-safe linear tokens)** | Via extensions/adapters | DIY (open PR) | Yes (rich-text chips) | Plugin setup |
 | Smart Paste-Collapse (`tray` & `inline`) | **Built-in (`JSON`/`Code`/`Log`)** | No | No (open PR) | — | Custom plugin |

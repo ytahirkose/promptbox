@@ -34,3 +34,39 @@ export const KEPT_IN_DISPLAY_TEXT = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f]);
 export function isControlCode(code: number): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
 }
+
+/**
+ * Single-line label for prompt text (placeholders, `<file name>`, titles): C0/DEL/C1 and bidi
+ * controls and the Unicode line/paragraph separators become one space (a name such as
+ * `invoice\u202Egpj.exe` must not display as `invoiceexe.jpg`); other invisible characters are
+ * removed, except joiners and emoji presentation selectors.
+ */
+export function cleanLabel(text: string): string {
+  let out = "";
+  let prevSpace = false;
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (isControlCode(code) || isBidiControl(code) || code === 0x2028 || code === 0x2029) {
+      if (!prevSpace) {
+        out += " ";
+        prevSpace = true;
+      }
+    } else if (KEPT_IN_DISPLAY_TEXT.has(code) || !isInvisible(code, ch)) {
+      out += ch;
+      prevSpace = false;
+    }
+  }
+  return out.trim();
+}
+
+/** Attachment name as it is displayed or leaves the library (never empty). */
+export function attachmentLabel(name: string): string {
+  return cleanLabel(name) || "attachment";
+}
+
+/** `text.slice(0, end)` that never ends with half a surrogate pair. */
+export function sliceCodePoints(text: string, end: number): string {
+  const cut = text.slice(0, end);
+  const last = cut.charCodeAt(cut.length - 1);
+  return cut.length < text.length && last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}

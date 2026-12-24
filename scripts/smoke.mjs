@@ -1,6 +1,7 @@
 // Dist smoke test (no test runner): runs on every Node version in `engines`.
 // Usage: npm run build && node scripts/smoke.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -39,6 +40,12 @@ for (const [name, mod] of [
   assert.equal(typeof mod.PromptBox, "object", `${name}: PromptBox`);
   assert.equal(typeof mod.usePromptBox, "function", `${name}: usePromptBox`);
   assert.equal(typeof mod.PromptBox.SubmitButton, "object", `${name}: SubmitButton`);
+}
+
+// React Server Components: the directive must be the very first bytes.
+for (const file of ["react.js", "react.cjs"]) {
+  const code = readFileSync(new URL(`../dist/${file}`, import.meta.url), "utf8");
+  assert.ok(code.startsWith('"use client";'), `${file}: "use client" is not at byte 0`);
 }
 
 // Engine round trip.

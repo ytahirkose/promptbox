@@ -7,6 +7,7 @@ import type {
   RejectedFile,
 } from "../types.js";
 import { countLines, createId } from "./tokens.js";
+import { attachmentLabel } from "./unicode.js";
 
 export interface AnalyzePasteOptions {
   /** Enable or disable Smart Paste-Collapse (default: `true`). */
@@ -452,7 +453,7 @@ export function checkAttachments(
       rejected.push({
         file: item,
         reason: "accept",
-        message: `File "${item.name}" does not match accepted types.`,
+        message: `File "${attachmentLabel(item.name)}" does not match accepted types.`,
       });
       continue;
     }
@@ -461,7 +462,7 @@ export function checkAttachments(
       rejected.push({
         file: item,
         reason: "maxFileSize",
-        message: `File "${item.name}" exceeds max file size (${options.maxFileSize} bytes).`,
+        message: `File "${attachmentLabel(item.name)}" exceeds max file size (${options.maxFileSize} bytes).`,
       });
       continue;
     }

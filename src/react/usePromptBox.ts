@@ -261,7 +261,10 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
     const el = inputRef.current;
     if (!el || isComposingRef.current) return;
     if (el.ownerDocument.activeElement !== el) return;
-    if (el.selectionStart !== state.cursorOffset || el.selectionEnd !== state.cursorOffset) {
+    // The engine only tracks a caret. Never collapse a range the user is selecting
+    // (Shift+Arrow, Cmd/Ctrl+A, double-click, drag).
+    if (el.selectionStart !== el.selectionEnd) return;
+    if (el.selectionStart !== state.cursorOffset) {
       el.setSelectionRange(state.cursorOffset, state.cursorOffset);
     }
   }, [state.displayText, state.cursorOffset]);
@@ -472,7 +475,12 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
 
           // Atomic horizontal cursor navigation across mention/command/paste chips
           if (!mod && !e.shiftKey && !e.altKey && selStart === selEnd) {
-            if (e.key === "ArrowLeft" && selStart > 0) {
+            // Arrow keys move visually: in right-to-left text ArrowLeft goes forward.
+            const isArrow = e.key === "ArrowLeft" || e.key === "ArrowRight";
+            const isRtl =
+              isArrow && el.ownerDocument.defaultView?.getComputedStyle(el).direction === "rtl";
+            const backwardKey = isRtl ? "ArrowRight" : "ArrowLeft";
+            if (isArrow && e.key === backwardKey && selStart > 0) {
               const spans = getTokenSpans(state.tokens);
               const atomicSpan = spans.find(
                 (s) => s.token.kind !== "text" && selStart > s.start && selStart <= s.end,
@@ -484,7 +492,7 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
                 return;
               }
             }
-            if (e.key === "ArrowRight" && selStart < state.displayText.length) {
+            if (isArrow && e.key !== backwardKey && selStart < state.displayText.length) {
               const spans = getTokenSpans(state.tokens);
               const atomicSpan = spans.find(
                 (s) => s.token.kind !== "text" && selStart >= s.start && selStart < s.end,

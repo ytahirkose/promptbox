@@ -31,6 +31,8 @@ const MIRROR_STYLE_PROPERTIES = [
   "letterSpacing",
   "wordSpacing",
   "tabSize",
+  "whiteSpace",
+  "wordBreak",
 ] as const;
 
 /**
@@ -72,6 +74,11 @@ export function getCaretCoordinates(
     if (val) {
       mirror.style[prop] = val;
     }
+  }
+
+  // `wrap="off"` is not reflected in the computed `white-space` everywhere.
+  if (textarea.getAttribute("wrap")?.toLowerCase() === "off") {
+    mirror.style.whiteSpace = "pre";
   }
 
   if (computed.width === "auto" || !computed.width) {
