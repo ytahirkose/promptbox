@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `getCaretCoordinates()` returns the right row with `white-space: break-spaces` when a word ends exactly at the edge of the line.
+
 ## [1.8.3] - 2026-12-25
 
 ### Documentation

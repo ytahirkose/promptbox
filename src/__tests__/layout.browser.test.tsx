@@ -80,12 +80,16 @@ describe("caret position", () => {
 
   it.each(["word-break:break-all", "white-space:break-spaces"])("follows %s", (css) => {
     const value = TEXT.replaceAll("the ", `the${" ".repeat(30)}`);
-    const textarea = textareaWith(value, `height:400px;${css}`);
-    for (let offset = 0; offset < value.length; offset += 3) {
-      const { top } = getCaretCoordinates(textarea, offset);
-      expect(Math.round((top - 9) / 20), `row at ${offset}`).toBe(
-        referencePosition(textarea, offset).row,
-      );
+    // More than one character wide, so that in every font some word ends exactly at the edge.
+    for (let width = 220; width < 232; width++) {
+      const textarea = textareaWith(value, `height:400px;width:${width}px;${css}`);
+      for (let offset = 0; offset < value.length; offset += 2) {
+        const { top } = getCaretCoordinates(textarea, offset);
+        expect(Math.round((top - 9) / 20), `row at ${offset}, ${width}px wide`).toBe(
+          referencePosition(textarea, offset).row,
+        );
+      }
+      textarea.remove();
     }
   });
 

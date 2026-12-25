@@ -119,8 +119,9 @@ export function getCaretCoordinates(
   marker.textContent = value.slice(clampedOffset, clampedOffset + markerLength) || "\u200b";
   mirror.appendChild(marker);
   // Render the rest of the current word too, so it wraps in the mirror like in the textarea.
+  // With the space after it: `white-space: break-spaces` moves a word whose space does not fit.
   const markerEnd = clampedOffset + markerLength;
-  const wordRest = /^\S*/.exec(value.slice(markerEnd, markerEnd + 1024))?.[0];
+  const wordRest = /^\S*[ \t]?/.exec(value.slice(markerEnd, markerEnd + 1024))?.[0];
   if (wordRest && /\S/.test(marker.textContent)) {
     mirror.appendChild(doc.createTextNode(wordRest));
   }
