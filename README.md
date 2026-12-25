@@ -17,7 +17,7 @@ npm install promptbox
 npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json
 ```
 
-## Quick Start (v1.8.3)
+## Quick Start (v1.8.4)
 
 ```tsx
 "use client";

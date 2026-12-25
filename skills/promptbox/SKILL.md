@@ -5,7 +5,7 @@ description: Build production-grade AI chat/prompt composers in React or TypeScr
 
 # `promptbox` Skill
 
-Use `promptbox` (`v1.8.3`) when implementing AI prompt composers, copilot chat boxes, or command inputs.
+Use `promptbox` (`v1.8.4`) when implementing AI prompt composers, copilot chat boxes, or command inputs.
 
 ## Core Rules
 

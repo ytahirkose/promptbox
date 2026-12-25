@@ -5,7 +5,7 @@
   "title": "AI Prompt Bar",
   "description": "Cursor / Claude-grade AI prompt composer powered by promptbox with inline @mentions, /commands, HighlightOverlay, Smart Paste-Collapse tray, and Tailwind v4 styling.",
   "dependencies": [
-    "promptbox@^1.8.3"
+    "promptbox@^1.8.4"
   ],
   "files": [
     {
