@@ -151,6 +151,9 @@ describe("attachments", () => {
     expect(container.innerHTML).not.toContain("\u202e");
     const { rejected } = validateAttachments([file], [], { accept: "image/*" });
     expect(rejected[0]?.message).toContain('"invoice gpj.exe"');
+    const tooBig = validateAttachments([{ ...file, size: 2 }], [], { maxFileSize: 1 }).rejected;
+    expect(tooBig[0]).toMatchObject({ reason: "maxFileSize" });
+    expect(tooBig[0]?.message).toContain('"invoice gpj.exe"');
   });
 
   it("media types lose parameters and never carry extra text", async () => {
@@ -170,6 +173,16 @@ describe("untrusted text", () => {
       maxLabelLength: 3,
     });
     expect(items[0]?.label).toBe("a…");
+  });
+
+  it("an emoji at the cut-off of a long MCP text is never halved", () => {
+    // Invisible characters are dropped, so the last character before the cut-off is shown.
+    for (let hidden = 0; hidden < 60; hidden++) {
+      const title = `a${"\u200b".repeat(hidden)}${"😀".repeat(40)}`;
+      const label = mcpPromptsToTriggerItems([{ name: "p", title }], { maxLabelLength: 8 })[0]
+        ?.label;
+      expect(label, `${hidden} hidden`).not.toMatch(/\p{Surrogate}/u);
+    }
   });
 
   it("a huge query against many items is cheap", () => {

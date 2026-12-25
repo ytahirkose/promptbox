@@ -29,7 +29,8 @@ function referencePosition(textarea: HTMLTextAreaElement, offset: number) {
   const box = document.createElement("div");
   const style = getComputedStyle(textarea);
   box.style.cssText = `position:absolute;top:0;left:0;box-sizing:border-box;border:1px solid;
-    padding:${style.padding};font:${style.font};white-space:pre-wrap;overflow-wrap:break-word;
+    padding:${style.padding};font:${style.font};overflow-wrap:break-word;
+    white-space:${style.whiteSpace};word-break:${style.wordBreak};direction:${style.direction};
     width:${textarea.clientWidth + 2}px`;
   const text = document.createTextNode(textarea.value);
   box.append(text);
@@ -74,6 +75,30 @@ describe("caret position", () => {
       expect(Math.round((top - 9) / 20), `row at ${offset}`).toBe(
         referencePosition(textarea, offset).row,
       );
+    }
+  });
+
+  it.each(["word-break:break-all", "white-space:break-spaces"])("follows %s", (css) => {
+    const value = TEXT.replaceAll("the ", `the${" ".repeat(30)}`);
+    const textarea = textareaWith(value, `height:400px;${css}`);
+    for (let offset = 0; offset < value.length; offset += 3) {
+      const { top } = getCaretCoordinates(textarea, offset);
+      expect(Math.round((top - 9) / 20), `row at ${offset}`).toBe(
+        referencePosition(textarea, offset).row,
+      );
+    }
+  });
+
+  it("counts the scrollbar that right-to-left text has on the left", () => {
+    showScrollbars();
+    const value = "שלום עולם ".repeat(10);
+    const textarea = textareaWith(value, "direction:rtl;height:60px");
+    // The scrollbar is really on the left: otherwise this test proves nothing.
+    expect(textarea.clientLeft).toBeGreaterThan(25);
+    for (let offset = 0; offset < value.length; offset += 3) {
+      const { left } = getCaretCoordinates(textarea, offset);
+      const expected = referencePosition(textarea, offset).left - 1 + textarea.clientLeft;
+      expect(Math.abs(left - expected), `left at ${offset}`).toBeLessThan(1.5);
     }
   });
 

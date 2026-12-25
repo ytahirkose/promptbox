@@ -860,13 +860,16 @@ describe("react/PromptBox", () => {
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
     expect(onSubmit).not.toHaveBeenCalled();
 
+    // A fixed clock: on a busy machine the real one can pass the guard time between two lines.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     fireEvent.compositionEnd(input, {
       target: { value: "日本", selectionStart: 2 },
     });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
 
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 200);
+    clock.mockReturnValue(now + 200);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0]?.[0].text).toBe("日本");
