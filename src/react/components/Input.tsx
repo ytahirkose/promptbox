@@ -4,7 +4,7 @@ import type {
   RefObject,
   TextareaHTMLAttributes,
 } from "react";
-import { forwardRef } from "react";
+import { forwardRef, useCallback, useEffect, useRef } from "react";
 import { usePromptBoxContext } from "../context.js";
 import { useIsomorphicLayoutEffect } from "../utils.js";
 
@@ -27,11 +27,14 @@ export const PromptBoxInput: ForwardRefExoticComponent<
   const effectiveMinRows = Math.max(1, minRows ?? rows ?? 1);
   const effectiveMaxRows = Math.max(effectiveMinRows, maxRows ?? 8);
 
-  useIsomorphicLayoutEffect(() => {
+  const fittedWidthRef = useRef(0);
+
+  const fitHeight = useCallback(() => {
     if (!autoResize || typeof window === "undefined") return;
     const el = ctx.inputRef.current;
     if (!el) return;
 
+    fittedWidthRef.current = el.offsetWidth;
     const cs = (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
     const fontSize = parseFloat(cs.fontSize) || 16;
     const lineHeight = parseFloat(cs.lineHeight) || Math.round(fontSize * 1.4);
@@ -51,7 +54,28 @@ export const PromptBoxInput: ForwardRefExoticComponent<
     el.style.height = `${Math.ceil(clamped)}px`;
     el.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
     el.dispatchEvent(new Event("promptbox:layout"));
-  }, [autoResize, ctx.inputRef, ctx.state.displayText, effectiveMaxRows, effectiveMinRows]);
+  }, [autoResize, ctx.inputRef, effectiveMaxRows, effectiveMinRows]);
+
+  // The height also depends on the text.
+  useIsomorphicLayoutEffect(fitHeight, [fitHeight, ctx.state.displayText]);
+
+  // Another width wraps the text differently (window resize, rotation, a tab that becomes visible).
+  useEffect(() => {
+    const el = ctx.inputRef.current;
+    if (!autoResize || !el || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetWidth === fittedWidthRef.current) return;
+      // Not in the callback itself: that would resize the observed element ("ResizeObserver loop").
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitHeight);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [autoResize, ctx.inputRef, fitHeight]);
 
   const inputProps = ctx.getInputProps({
     rows: effectiveMinRows,

@@ -388,7 +388,7 @@ describe("<PromptBox.SubmitButton /> and <PromptBox.AttachButton />", () => {
     );
     const input = screen.getByLabelText("Prompt") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "@ap", selectionStart: 3 } });
-    expect(screen.getByRole("listbox").textContent).toBe("Searching files…");
+    expect(screen.getByRole("status").textContent).toBe("Searching files…");
     await act(async () => {
       resolveItems([{ id: "1", label: "app.ts", value: "app.ts" }]);
     });

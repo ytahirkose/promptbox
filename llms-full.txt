@@ -1,6 +1,6 @@
-# promptbox v1.8.4 — Complete Reference
+# promptbox v1.8.5 reference
 
-> Zero-dependency headless AI prompt composer (`~23 KB` min+gzip core; `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, tree-shakeable).
+> A prompt input for AI chats in React, built on a native `<textarea>`. About 23 KB core, 28 KB with the React parts (min+gzip). No runtime dependencies.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -74,7 +74,7 @@ Methods:
 - `createWebSpeechDictation(options?: WebSpeechDictationOptions): DictationAdapter`
 - Types: `DictationAdapter`, `DictationCallbacks`, `DictationError`, `DictationState`, `SpeechRecognitionLike`, `SpeechRecognitionConstructorLike`, `SpeechRecognitionHostLike`, `WebSpeechDictationOptions`
 
-### Multimodal AI SDK Serializers (`src/core/serializers.ts`)
+### Multimodal AI SDK Serializers (`src/core/serializers/`)
 - `toVercelAIUIMessage(prompt, options?: VercelAIUIMessageOptions): VercelAIUIMessage` — `{ id?, role, parts: [{type:"text",text}, {type:"file",mediaType,filename,url}], metadata? }` for `useChat().sendMessage()` (AI SDK 5/6/7); `options.id` / `options.metadata` are copied when given (server-side `validateUIMessages` needs an id)
 - `toVercelAIMessage(prompt, options?)` — overloaded: without `role` (or `role: "user"`) returns `VercelAIUserMessage` (`role: "user"`, assignable to AI SDK `ModelMessage` / `UserModelMessage`); with another role returns `VercelAIMessage`. Image parts: `{ type: "image", image, mediaType, mimeType }` by default, or `{ type: "file", data, mediaType, mimeType, filename }` with `imagePart: "file"` (AI SDK 7 deprecated the `image` part). File parts carry `mediaType` + legacy `mimeType`
 - `readAttachmentsAsDataUrls(prompt, { maxBytes?: number = 20 MiB, maxTotalBytes?: number = Infinity, concurrency?: number = 4, filter? }): Promise<typeof prompt>` — returns a copy whose file attachments have `dataUrl` (default filter: raster images, PDF, JSON, text/plain, Markdown, CSV, TSV); files are budgeted in attachment order
@@ -102,13 +102,14 @@ Methods:
 - `detectActiveTrigger`, `fuzzyFilterItems` (`src/core/triggers.ts`)
 - `getCaretCoordinates` (`src/core/caret.ts`)
 - `UndoStack`, `PromptHistory` (`src/core/history.ts`)
-- `createId`, `cloneToken`, `cloneTokens`, `getTokenDisplayText`, `getTokenSerializedText`, `getTokenSpans`, `normalizeTokens`, `createTextToken`, `getDisplayText`, `serializeTokens`, `countLines`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `isCursorAfterAtomicToken`, `isCursorBeforeAtomicToken`, `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `reconcileSerializedChange` (`src/core/tokens.ts`)
+- `createId`, `cloneToken`, `cloneTokens`, `getTokenDisplayText`, `getTokenSerializedText`, `getTokenSpans`, `normalizeTokens`, `createTextToken`, `getDisplayText`, `serializeTokens`, `countLines`, `snapOffsetOutsideAtomicToken`, `getCursorTextOffset`, `getCursorFromTextOffset`, `isCursorAfterAtomicToken`, `isCursorBeforeAtomicToken`, `insertText`, `insertToken`, `deleteBackward`, `deleteForward`, `removeToken`, `expandPasteToken`, `reconcileTextChange`, `reconcileSerializedChange` (`src/core/tokens.ts`, `token-edits.ts`, `token-reconcile.ts`)
 
 ---
 
 ## React 18/19 API (`promptbox/react`)
 
 ### `usePromptBox(options?: UsePromptBoxOptions)`
+`options` are the `PromptBoxOptions` plus `engine`, `onTokenClick` and `onTokenHover`. An external `engine` keeps its own options: set them in `createPromptEngine()`.
 Returns `{ engine, state, options, inputRef, listboxId, getOptionId, isDragging, getCaretCoordinates, getTokenEstimate, getRootProps, getInputProps, submit, stop, addFiles, focus, clear, undo, redo, recallPreviousPrompt, recallNextPrompt, getSentHistory, removeToken, expandPaste, removeAttachment, selectTriggerItem, openTrigger, activePreviewToken, inspectToken, dismissTokenPreview, onTokenClick, onTokenHover }`.
 
 ### Compound Components

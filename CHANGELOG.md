@@ -5,7 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.8.5] - 2026-12-25
+
+### Fixed
+- Text with Windows line breaks (`\r\n`) from a value, draft, `insertText()` or history turned chips into plain text on the next edit. Line breaks are now always `\n`, also in the submitted text.
+- Undo and redo shortcuts work on keyboard layouts without Latin letters, such as Russian or Greek.
+- Undo restores the text before an IME composition, not its intermediate steps, and works for text typed right after a submit.
+- Backspace on Android keyboards deletes a whole chip instead of its last character.
+- `Shift+Tab` with an open popover moves the focus back instead of inserting the highlighted item. Leaving the input with `Tab` closes the popover.
+- The input adjusts its height when its width changes or when it becomes visible.
+- The input scrolls to the caret after a paste, undo or inserted text.
+- Popover, token preview and caret work inside a shadow root.
+- Dropping a file on a disabled or read-only composer no longer makes the browser open the file and leave the page.
+
+### Changed
+- `<PromptBox.Popover>` has the accessible name "Suggestions". While loading or without matches its role is `status` instead of `listbox`, and the input's `aria-expanded` is `false`.
 
 ## [1.8.4] - 2026-12-25
 

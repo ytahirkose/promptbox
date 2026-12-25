@@ -1,6 +1,6 @@
-# promptbox (v1.8.4)
+# promptbox (v1.8.5)
 
-> Zero-dependency headless AI prompt composer (~23 KB min+gzip core / ~27.2 KB min+gzip with React, tree-shakeable) with inline `@mentions`, `/commands`, hit-testable `<PromptBox.HighlightOverlay />`, floating `<PromptBox.TokenPreview />`, Smart Paste-Collapse (`tray` & `inline`), zero-dep voice dictation (`<PromptBox.VoiceButton />`), AI SDK multimodal serializers (`toVercelAIUIMessage` for `useChat`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`), MCP prompt/resource triggers, send/stop `<PromptBox.SubmitButton />`, file picker `<PromptBox.AttachButton />`, `submitMode`, IME/CJK safety, async rollback, and shell-style sent-prompt history.
+> A prompt input for AI chats in React, built on a native `<textarea>`: @mentions, /commands, attachments, long pastes, prompt history, voice input, send/stop, and messages for the AI SDK, OpenAI and Anthropic. About 23 KB core, 28 KB with React parts (min+gzip). No runtime dependencies.
 
 - Live Demo: https://ytahirkose.github.io/promptbox/
 - Full Guide: https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md
@@ -46,7 +46,7 @@
 
 - `canSubmit` (disabled/readOnly/empty/pending/streaming aware), `canStop` (`isStreaming && onStop`), `isSubmitting`, `isStreaming`, `attachments`, `activeTrigger`, `triggerItems`, `canUndo`, `canRedo`.
 
-## Quick React Example (v1.8.4, Vercel AI SDK `useChat`)
+## Quick React Example (v1.8.5, Vercel AI SDK `useChat`)
 
 ```tsx
 import { useChat } from "@ai-sdk/react";
@@ -130,16 +130,15 @@ const dictation = createWebSpeechDictation({
 dictation.start();
 ```
 
-## Common Mistakes to Avoid
+## Common mistakes
 
-1. **DO NOT hand-roll `contentEditable` or naive `<textarea>` regex `@` matching**: use `PromptBox` or `createPromptEngine`.
-2. **DO NOT forget `bg-transparent` and `relative` parent when using `<PromptBox.HighlightOverlay />`**.
-3. **DO NOT add horizontal padding/margin to `[data-token-kind]` inside `<PromptBox.HighlightOverlay />`**.
-4. **DO NOT read `displayText` for LLM prompts**: always submit `payload.text` (or pass `payload` to `toVercelAIMessage` / `toOpenAIContentParts` / `toAnthropicContentBlocks`).
-5. **DO NOT assume `blob:` URLs work in remote LLM APIs**: call `readAttachmentsAsDataUrls(payload)` first, or pass a `resolveAttachmentUrl` returning `https://` / `data:` URLs.
-6. **DO NOT hand-build send/stop or file-picker buttons**: use `<PromptBox.SubmitButton />` (reads `state.canSubmit` / `state.canStop`) and `<PromptBox.AttachButton />` (validated by `accept`, `maxFileSize`, `maxFiles`).
-7. **DO NOT pass `toVercelAIMessage()` output to `useChat().sendMessage`**: that is a model message; use `toVercelAIUIMessage()`.
-8. **DO NOT set `textAttachments: "file"` with OpenAI**: OpenAI Chat Completions and the AI SDK OpenAI provider reject `text/plain` file parts; the default `"inline"` sends text files as text.
-9. **DO NOT use `toOpenAIContentParts` for the Responses API**: use `toOpenAIResponsesContent`.
-10. **DO NOT expect `useChat().sendMessage` to reject on errors**: it resolves and sets `error`, so the composer does not restore the prompt; recall it with `ArrowUp`.
-11. **DO NOT trust attachment or MCP text**: file contents and MCP names/descriptions are user/server input (prompt injection); promptbox renders them as text only.
+1. `<PromptBox.HighlightOverlay />` needs a `relative` parent and an input with a transparent background. Do not add horizontal padding or margin to `[data-token-kind]` inside it.
+2. Send `payload.text` to models, not `displayText`.
+3. `blob:` URLs do not work outside the browser: call `readAttachmentsAsDataUrls(payload)` first, or pass a `resolveAttachmentUrl` that returns `https:` or `data:` URLs.
+4. `toVercelAIMessage()` is a model message. For `useChat().sendMessage` use `toVercelAIUIMessage()`.
+5. OpenAI rejects `text/plain` file parts, so keep the default `textAttachments: "inline"`.
+6. `toOpenAIContentParts` is for Chat Completions. The Responses API needs `toOpenAIResponsesContent`.
+7. `useChat().sendMessage` resolves on failure and sets `error`, so the prompt is not restored. The user can recall it with ArrowUp.
+8. File contents and MCP names are untrusted input (prompt injection).
+9. An external `engine` keeps its own options: set `onSubmit` and `triggers` in `createPromptEngine()`, not as props.
+10. To save drafts use `engine.subscribe`. `onChange` does not report attachments.

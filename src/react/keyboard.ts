@@ -23,6 +23,12 @@ function isOnSameVisualRow(el: HTMLTextAreaElement, a: number, b: number): boole
   return Math.abs(rowA.top - rowB.top) < rowA.height / 2;
 }
 
+/** Letter of a shortcut. Layouts without Latin letters (Cyrillic, Greek, …) go by key position. */
+function shortcutLetter(e: KeyboardEvent): string {
+  const isLatin = e.key.charCodeAt(0) < 0x80;
+  return (isLatin ? e.key : (e.code ?? "").replace(/^Key/, "")).toLowerCase();
+}
+
 /** What a key press in the composer can act on. */
 export interface ComposerKeyContext {
   engine: PromptEngine;
@@ -94,7 +100,7 @@ export function handleComposerKeyDown(
     return;
   }
 
-  if (mod && !e.altKey && e.key.toLowerCase() === "z") {
+  if (mod && !e.altKey && shortcutLetter(e) === "z") {
     e.preventDefault();
     if (e.shiftKey) {
       engine.redo();
@@ -103,7 +109,7 @@ export function handleComposerKeyDown(
     }
     return;
   }
-  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "y") {
+  if (e.ctrlKey && !e.metaKey && !e.altKey && shortcutLetter(e) === "y") {
     e.preventDefault();
     engine.redo();
     return;
@@ -120,13 +126,18 @@ export function handleComposerKeyDown(
       engine.moveActiveItem(-1);
       return;
     }
-    if ((e.key === "Enter" || e.key === "Tab") && state.triggerItems.length > 0) {
+    if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && state.triggerItems.length > 0) {
       const selected = state.triggerItems[state.activeItemIndex];
       if (selected) {
         e.preventDefault();
         engine.selectTriggerItem(selected);
         return;
       }
+    }
+    if (e.key === "Tab") {
+      // Focus leaves the input: do not leave the popover open behind it.
+      engine.dismissTrigger();
+      return;
     }
     // Popover open but nothing selectable (loading or no matches): the
     // first Enter dismisses the trigger instead of submitting the raw

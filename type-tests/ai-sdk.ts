@@ -1,5 +1,5 @@
 /**
- * Compile-only checks (`npm run typecheck:types`): the documented serializer
+ * Compile-only checks (`npm run typecheck`): the documented serializer
  * snippets must type-check against the real Vercel AI SDK types. `ai` and
  * `@ai-sdk/react` are devDependencies only and never enter the bundle.
  */

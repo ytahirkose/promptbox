@@ -17,14 +17,17 @@ export function findTokenRect(
   input: HTMLTextAreaElement | null,
   tokenId: string,
 ): DOMRect | undefined {
-  const ownerDoc = input?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-  if (!ownerDoc) return undefined;
+  // The shadow root when the composer is rendered in one.
+  const root =
+    (input?.getRootNode() as ParentNode | undefined) ??
+    (typeof document !== "undefined" ? document : null);
+  if (!root) return undefined;
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
-    return ownerDoc
+    return root
       .querySelector(`[data-promptbox-token-id="${CSS.escape(tokenId)}"]`)
       ?.getBoundingClientRect();
   }
-  return Array.from(ownerDoc.querySelectorAll("[data-promptbox-token-id]"))
+  return Array.from(root.querySelectorAll("[data-promptbox-token-id]"))
     .find((el) => el.getAttribute("data-promptbox-token-id") === tokenId)
     ?.getBoundingClientRect();
 }

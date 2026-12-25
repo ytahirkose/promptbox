@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest minor release (`1.x`) receives active security fixes.
+Security fixes go into the latest `1.x` release.
 
 | Version | Supported |
 | :--- | :--- |
@@ -11,7 +11,7 @@ Only the latest minor release (`1.x`) receives active security fixes.
 
 ## Scope & Threat Model
 
-`promptbox` is a zero-dependency client-side composer engine and React UI library. Security-sensitive boundaries include:
+promptbox runs in the browser. It makes no network requests, has no telemetry and does not use `eval` or `innerHTML`. Voice input uses the speech recognition of the browser, and some browsers send the audio to a server of their vendor. What it does with untrusted input:
 
 - **XSS & Unsanitized HTML Rendering:** `PromptBox` renders tokens and highlight overlays as plain React/DOM text nodes (`textContent`) — avoid passing untrusted raw HTML into custom `renderToken` callbacks without sanitization.
 - **URL Allowlisting (`sanitizeUrl`, serializers, `<PromptBox.Attachments>`):** Attachment preview `<img>` elements and multimodal serializers (`toVercelAIMessage`, `toOpenAIContentParts`, `toAnthropicContentBlocks`) enforce an explicit protocol/MIME allowlist — rejecting `javascript:`, `vbscript:`, `file:`, `data:text/html`, `data:application/xhtml+xml`, `data:image/svg+xml`, and ASCII control-character obfuscation (e.g. `java\tscript:`). Serializers reject `blob:` URLs by default unless `allowBlobUrls: true` is opted in.
@@ -34,9 +34,9 @@ Report privately through **GitHub private vulnerability reporting**
 - Affected version (`promptbox@x.y.z`) and runtime environment
 - Any suggested remediation or patch
 
-We aim to acknowledge reports within **48 hours** and provide a fix timeline shortly after triage.
+This project has one maintainer. Expect a first answer within a week.
 
 ## Supply chain
 
-- Zero runtime dependencies. Releases are published from GitHub Actions with npm trusted publishing (OIDC) and carry npm provenance once trusted publishing is configured (see `RELEASING.md`); 1.7.0 and earlier were published manually without provenance. The publish job only receives the packed tarball: no dependency install or build runs in the job that holds the OIDC token; CI runs `npm audit` and `npm audit signatures`.
+- Zero runtime dependencies. Releases are published from GitHub Actions with npm trusted publishing (OIDC) and carry npm provenance (see `RELEASING.md`). Exceptions: 1.8.0, 1.7.0 and earlier versions have no provenance. The publish job only receives the packed tarball: no dependency install or build runs in the job that holds the OIDC token; CI runs `npm audit` and `npm audit signatures`.
 - GitHub Actions are pinned by commit SHA; Dependabot updates them and dev dependencies with a 7-day cooldown.

@@ -1,36 +1,24 @@
-# promptbox Guide & Recipes
+# promptbox guide
 
-Complete guide for **`promptbox` v1.8.4** — zero-dependency headless AI prompt composer (`~23 KB` min+gzip core / `~27.2 KB` min+gzip with React 18/19 bindings; `sideEffects: false`, so unused serializers/helpers are tree-shaken).
+Options, components and recipes for `promptbox` v1.8.5. For a first look, start with the [README](https://github.com/ytahirkose/promptbox/blob/main/README.md) or the [demo](https://ytahirkose.github.io/promptbox/).
 
-- **[Live React 19 Interactive Demo →](https://ytahirkose.github.io/promptbox/)**
-- **[Changelog →](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)**
+## When to use it
 
----
+| | Plain `<textarea>` | TipTap / Lexical | `promptbox` |
+| --- | --- | --- | --- |
+| Size (min + gzip, without React) | 0 | about 144 KB / 81 KB | about 23 KB core, 28 KB with the React parts |
+| Runtime dependencies | 0 | several | 0 |
+| @mentions and /commands as chips | Build it yourself | Yes, with an extension | Yes |
+| Bold, headings, tables | No | Yes | No |
+| Long pastes as attachments | Build it yourself | Build it yourself | Yes |
+| Recall of sent prompts | Build it yourself | Build it yourself | Yes |
+| Messages for AI SDK, OpenAI, Anthropic | Build it yourself | Build it yourself | Yes |
 
-## Why `promptbox`?
-
-| Capability | Naive `<textarea>` | Raw `contentEditable` | TipTap / Lexical | `promptbox` |
-| --- | --- | --- | --- | --- |
-| Bundle size (min + gzip) | ~0 KB | ~0 KB | ~90–284 KB | **~23 KB core / ~27.2 KB React** |
-| Runtime dependencies | 0 | 0 | Many (ProseMirror, plugins) | **0** |
-| Atomic `@mention` / `/command` chips | Broken | Fragile DOM | Yes | **Yes (linear token stream)** |
-| Inline pill highlights (`HighlightOverlay`) | No | Fragile spans | Yes | **Yes (metric-synced hit-testable `<span>`)** |
-| Interactive token preview (`TokenPreview`) | No | Fragile | Custom | **Built-in (`onTokenClick`/`onTokenHover`)** |
-| Smart Paste-Collapse (`tray` & `inline`) | No | No | Custom plugin | **Built-in (`JSON`/`Code`/`Log`)** |
-| IME / CJK Enter safety (JA/ZH/KO) | Manual | Notoriously buggy | Partial | **Built-in (4-layer guard)** |
-| `Cmd/Ctrl+Z` restores chips & pastes | No | Lost on DOM edits | Yes | **Yes (`UndoStack`)** |
-| `ArrowUp`/`ArrowDown` history + draft | Manual | Manual | Manual | **Built-in (`maxSentHistory`, preserves chips)** |
-| Voice dictation (`Web Speech`) | Manual | Manual | Plugin | **Built-in (`createWebSpeechDictation`, `<PromptBox.VoiceButton />`)** |
-| Multimodal AI SDK serializers | Manual | Manual | Manual | **Built-in (`toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `readAttachmentsAsDataUrls`, `uploadAttachments`)** |
-| MCP prompts / resources in the composer | Manual | Manual | Manual | **Built-in (`mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences`)** |
-| Streaming / Stop ergonomics | Manual | Manual | Manual | **Built-in (`isStreaming`, `onStop`, `<PromptBox.SubmitButton />` send/stop toggle, `<PromptBox.StopButton />`)** |
-| Failed async `onSubmit` rollback | Manual | Manual | Manual | **Built-in (`isSubmitting` + restore)** |
-| Email / URL non-trigger (`a@b.com`) | Manual regex | Manual | Plugin config | **Built-in boundary check** |
-| React 18/19 + `<StrictMode>` + SSR | Yes | Hydration mismatches | Heavy setup | **Yes (`useSyncExternalStore`)** |
+Measured with esbuild: `@tiptap/react` 3.35.3 with `starter-kit` and `extension-mention`; `lexical` 0.54.0 with the plain text, history and typeahead plugins. Unused promptbox exports are tree-shaken.
 
 ---
 
-## Installation & Setup
+## Installation and setup
 
 ### npm
 
@@ -49,13 +37,17 @@ npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-com
 
 ### Next.js App Router
 
-`promptbox/react` emits `"use client";` at the top of both ESM and CJS bundles and is 100% SSR-safe (`renderToString` compatible). Use it directly inside Client Components without extra dynamic imports.
+`promptbox/react` is marked `"use client"` and renders on the server. Import it in a Client Component; `next/dynamic` is not needed.
+
+### Content Security Policy
+
+promptbox uses no `eval`, no injected `<style>` and no `innerHTML`, so it works with Trusted Types. Some parts have inline `style` attributes, such as the position of the overlay. With server rendering, a policy without `style-src-attr 'unsafe-inline'` drops those attributes from the HTML. Then give `<PromptBox.HighlightOverlay />` its position in your own CSS (`position: absolute; inset: 0; pointer-events: none`), or render the composer only in the browser.
 
 ---
 
 ## Headless Tailwind v4 / shadcn Recipe
 
-`promptbox` ships zero CSS and exposes ARIA attributes plus `data-*` state hooks:
+There is no CSS in the package. Use these attributes as selectors:
 - Root: `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`.
 - `<PromptBox.SubmitButton>`: `data-promptbox-submit`, `data-status="ready|submitting|streaming"`, `data-action="submit|stop"`. `<PromptBox.AttachButton>`: `data-promptbox-attach` (hidden input: `data-promptbox-file-input`). `<PromptBox.StopButton>`: `data-promptbox-stop`, `data-streaming`. `<PromptBox.VoiceButton>`: `data-promptbox-voice`, `data-state`, `data-listening`, `data-supported`, `data-interim`. `<PromptBox.Trigger>`: `data-promptbox-trigger`, `data-active`.
 - `<PromptBox.Popover>`: `data-open`, `data-loading`, `data-placement="top|bottom"`; options: `data-active`, `aria-selected`.
@@ -172,16 +164,19 @@ export function AiPromptBar({
 
 ---
 
-## Core Architecture & Features
+## How it works
 
-### 1. Smart Paste-Collapse (`pasteMode: "tray"` vs `"inline"`)
-Large multi-line pastes (defaults: `collapsePasteLines: 12` or `collapsePasteChars: 800`) are classified automatically as **`JSON`**, **`Code`**, **`Log`**, or **`Pasted text`**:
-- **`pasteMode: "tray"` (default)**: Stores collapsed pastes as `PasteAttachment` items (`kind: "paste"`) inside `<PromptBox.Attachments>` with **Preview**, **Expand** (into editor text), and **Remove** actions — keeping the `<textarea>` clean.
-- **`pasteMode: "inline"`**: Inserts atomic `[JSON · 42 lines]` `PasteToken` chips inside the token stream.
-- On submit, `payload.text` expands every tray and inline paste alongside canonical `mention.value` paths.
+### 1. Long pastes (`pasteMode`)
+A paste of at least 12 lines (`collapsePasteLines`) or 800 characters (`collapsePasteChars`) is collapsed and labelled `JSON`, `Code`, `Log` or `Pasted text`:
+- `"tray"` (default): the paste is a `PasteAttachment` shown by `<PromptBox.Attachments>`. The user can preview it, expand it into the text, or remove it.
+- `"inline"`: the paste is a `[JSON · 42 lines]` chip in the text.
 
-### 2. Bulletproof IME / CJK Composition Safety
-Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`Enter`) from prematurely submitting:
+`payload.text` contains the full content of both kinds, and the `value` of each mention.
+
+Line breaks are always `\n`: `\r\n` in values, drafts and pastes is converted, because a `<textarea>` does the same.
+
+### 2. IME input (Japanese, Chinese, Korean)
+Enter that confirms a composition does not send the prompt. Four signals are checked, because browsers differ:
 1. Active `compositionstart` .. `compositionend` tracking
 2. `nativeEvent.isComposing`
 3. `keyCode === 229`
@@ -189,30 +184,30 @@ Four-layer protection prevents Japanese, Chinese, and Korean IME confirmation (`
 
 If a keyboard layout or IME never fires `compositionend` (dead keys, some Android keyboards), blurring the textarea clears the composing flag so `Enter` keeps working.
 
-### 3. `<PromptBox.HighlightOverlay />` Alignment, Zero Ghosting & Interactive Inspection
-`<PromptBox.HighlightOverlay />` mirrors every layout-affecting computed CSS property (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `wordSpacing`, `tabSize`, `whiteSpace`, `wordBreak`, `overflowWrap`, `padding`, `border`, `clientWidth`, `clientHeight`, `scrollTop`, `scrollLeft`) from `<PromptBox.Input />` via `ResizeObserver` + passive `scroll`.
+### 3. `<PromptBox.HighlightOverlay />`
+The overlay draws chip backgrounds behind the text. It copies every layout-affecting computed CSS property (`fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`, `wordSpacing`, `tabSize`, `whiteSpace`, `wordBreak`, `overflowWrap`, `padding`, `border`, `clientWidth`, `clientHeight`, `scrollTop`, `scrollLeft`) from `<PromptBox.Input />` via `ResizeObserver` + passive `scroll`.
 - The overlay and every span inside it (including token chips) are `pointer-events: none`, so typing, caret placement, and mouse text selection always reach the `<textarea>`.
 - Token chips (`data-promptbox-token-id`, `data-token-kind="mention|command|paste"`) are still clickable: pointer events received by the `<textarea>` are hit-tested against chip rects, so a plain click on a chip opens `<PromptBox.TokenPreview />` and fires `onTokenClick` / `onTokenHover` (drags/selections are ignored; the textarea cursor becomes `pointer` over chips). Disable with `interactiveTokens={false}`.
 - The overlay is `aria-hidden` and contains no focusable elements. For an accessible, keyboard-reachable alternative render `<PromptBox.Attachments />` (chips with labelled Remove/Expand buttons) or call `inspectToken(token)` from your own controls.
-- **Rule:** Never add horizontal `padding` or `margin` to `[data-token-kind]` inside the overlay; doing so shifts character widths out of sync with the `<textarea>` caret.
+- Do not add horizontal `padding` or `margin` to `[data-token-kind]` inside the overlay; doing so shifts character widths out of sync with the `<textarea>` caret.
 
-### 4. Keyboard Shortcuts & Atomic Navigation
+### 4. Keyboard
 
 | Shortcut / Key | Behavior |
 | --- | --- |
 | `Enter` | Select active popover item (when open) or submit prompt (when closed; `submitMode="enter"`, the default) |
 | `Cmd/Ctrl + Enter` | Submit (`submitMode="enter"` or `"mod-enter"`) |
 | `Shift + Enter` | Insert newline (with `submitMode="mod-enter"`, plain `Enter` also inserts a newline; with `newlineOnTouchEnter`, plain `Enter` inserts a newline on touch / coarse-pointer devices) |
-| `Tab` | Select active popover item when trigger menu is open |
+| `Tab` | Select active popover item when trigger menu is open (`Shift + Tab` closes it and moves the focus) |
 | `Escape` | Dismiss trigger popover / token preview; otherwise call `onStop` while streaming |
 | `ArrowUp` / `ArrowDown` | Navigate popover items (when open) or submitted prompt history (from the first/last visual row, preserving chips & draft) |
-| `ArrowLeft` / `ArrowRight` | Snap cleanly outside atomic `@mention` / `/command` / `paste` chip boundaries |
-| `Backspace` / `Delete` | Delete entire atomic chip in one keystroke when adjacent |
+| `ArrowLeft` / `ArrowRight` | Move over a chip in one step |
+| `Backspace` / `Delete` | Delete a whole chip |
 | `Cmd/Ctrl + Z` | Undo (restores deleted atomic chips and collapsed pastes) |
-| `Cmd/Ctrl + Shift + Z` | Redo |
+| `Cmd/Ctrl + Shift + Z`, `Ctrl + Y` | Redo |
 
-### 5. Async Rollback & File Validation
-- **Concurrent submit guard & rollback**: While an async `onSubmit` promise is pending, `state.isSubmitting` blocks double submits (override via `allowConcurrentSubmit: true`). If `onSubmit` throws or returns/resolves to `false` (unless `clearOnSubmit="always"`), pre-submit tokens, attachments, and undo snapshots restore automatically — unless the user already typed new input while the async submit was pending, in which case that input is kept and the failed prompt stays reachable via `ArrowUp`.
+### 5. Submitting and files
+- **Failed submits**: While an async `onSubmit` promise is pending, `state.isSubmitting` blocks double submits (override via `allowConcurrentSubmit: true`). If `onSubmit` throws or returns/resolves to `false` (unless `clearOnSubmit="always"`), pre-submit tokens, attachments, and undo snapshots restore automatically — unless the user already typed new input while the async submit was pending, in which case that input is kept and the failed prompt stays reachable via `ArrowUp`.
 - **Submit errors are surfaced**: pass `onSubmitError({ reason: "error" | "cancelled", error, payload, restored })` to handle failures (e.g. show a toast or retry with `payload`). Without it, thrown/rejected errors are logged via `console.error`; `submit()` never rethrows.
 - **Preview URL cleanup**: after a cleared submission settles successfully, `blob:` `previewUrl`s of the submitted attachments are revoked (use `payload.attachments[i].file` for uploads). Set `revokePreviewUrlsOnSubmit: false` if you keep rendering those URLs (you then own revocation).
 - **Enter with an open popover but nothing to select** (async results loading or "No matches") dismisses the popover instead of submitting the raw `@query`; press Enter again to submit.
@@ -226,7 +221,7 @@ If a keyboard layout or IME never fires `compositionend` (dead keys, some Androi
 ## Compound Components & Hook Reference (`promptbox/react`)
 
 ### `<PromptBox>`
-Accepts all `PromptBoxOptions` plus `engine?: PromptEngine`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`, and `children` (`ReactNode | ((ctx: UsePromptBoxReturn) => ReactNode)`).
+Accepts all `PromptBoxOptions` plus `engine?: PromptEngine` (an external engine keeps its own options, so set `onSubmit`, `triggers` etc. in `createPromptEngine()`), `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`, and `children` (`ReactNode | ((ctx: UsePromptBoxReturn) => ReactNode)`).
 Exposes `data-empty`, `data-open`, `data-dragging`, `data-disabled`, `data-readonly`, `data-submitting`, `data-streaming`.
 
 ### `<PromptBox.Input>`
@@ -236,14 +231,15 @@ Props: `autoResize?: boolean` (default `true`), `minRows?: number`, `maxRows?: n
 Props: `tokenClassName?: string | ((token: AtomicToken) => string)`, `unstyled?: boolean`, `onTokenClick?: (token, event) => void`, `onTokenHover?: (token | null, event?) => void`. `interactiveTokens?: boolean` (default `true`). The whole overlay is `pointerEvents: "none"`; chip clicks/hovers (`data-promptbox-token-id={token.id}`) are detected by hit-testing pointer events on the `<textarea>`, so selection is never blocked.
 
 ### `<PromptBox.TokenPreview>`
-Floating/anchored inspection card rendered when `activePreviewToken` is set (supports `portal?: boolean | HTMLElement`, `unstyled?: boolean`, and `renderToken?: (token, { remove, close }) => ReactNode`). Default card displays trigger badge, label, canonical value, `token.data` / `meta` metadata & snippet, **Remove Token**, and **Close** (`×`), dismissing cleanly on `Escape` or outside click.
+Floating/anchored inspection card rendered when `activePreviewToken` is set (supports `portal?: boolean | HTMLElement`, `unstyled?: boolean`, and `renderToken?: (token, { remove, close }) => ReactNode`). The default card shows the label, value and `data` / `meta` of the token, with buttons to remove it and to close the card. `Escape` or a click outside closes it.
 
 ### `<PromptBox.Trigger>`
 Props: `char?: string` (default `"@"`). Exposes `data-promptbox-trigger="true"`, `data-active="true|false"`, `aria-pressed`.
 
 ### `<PromptBox.Popover>`
 Props: `portal?: boolean | HTMLElement`, `followCaret?: boolean`, `keepMounted?: boolean`, `emptyContent?: ReactNode`, `loadingContent?: ReactNode`, `children` render-prop `{ items, activeIndex, loading, query, char, caret, selectItem, getOptionProps }`.
-Automatically exposes CSS vars `--promptbox-caret-top`, `--promptbox-caret-left`, `--promptbox-caret-height`, handles outside-click dismiss, `onMouseMove` hover sync, and `scrollIntoView({ block: "nearest" })`.
+While loading or without matches the element has `role="status"` instead of `role="listbox"`. The list is named "Suggestions"; pass `aria-label` to change that.
+Sets the CSS variables `--promptbox-caret-top`, `--promptbox-caret-left`, `--promptbox-caret-height`, handles outside-click dismiss, `onMouseMove` hover sync, and `scrollIntoView({ block: "nearest" })`.
 
 ### `<PromptBox.Attachments>` & `<PromptBox.Chip>`
 `<PromptBox.Attachments showTokens={true}>` renders inline atomic chips, tray `PasteAttachment` items (Preview / Expand / Remove), and `<img>` file thumbnails, or accepts a render-prop `{ tokens, attachments, removeToken, expandPaste, removeAttachment }`.
@@ -262,7 +258,7 @@ Returns `{ engine, state, options, inputRef, listboxId, getOptionId, isDragging,
 
 ---
 
-### Draft Persistence
+### Saving drafts
 
 ```ts
 import { createPromptEngine, createStorageDraftAdapter } from "promptbox";
@@ -271,14 +267,19 @@ const drafts = createStorageDraftAdapter("chat:42", undefined, {
   excludePastes: true, // don't persist raw pasted logs/code/secrets
   maxAge: 7 * 24 * 60 * 60 * 1000, // expire after a week
 });
-const engine = createPromptEngine({ onChange: () => drafts.save(engine.getSnapshot()) });
-engine.loadDraft(drafts.load()); // restores chips + tray pastes (undoable)
+const engine = createPromptEngine();
+engine.loadDraft(drafts.load()); // restores text and chips (undoable)
+const stopSaving = engine.subscribe(() => drafts.save(engine.getSnapshot()));
 ```
 
-- `engine.loadDraft(draft | json | null)` returns `false` for missing/invalid drafts; `engine.setTokens(tokens, { pasteAttachments?, cursorOffset? })` replaces content programmatically (keeps file attachments).
-- Drafts store pasted content verbatim unless `excludePastes` is set; `File` objects are never persisted.
+- `subscribe` also reports changes to attachments. `onChange` reports only text changes, so a long paste in the tray would not be saved.
+- `save()` returns `false` when storage is full or blocked; it never throws. It runs on every change, so debounce it if drafts get large.
+- The key is shared by all tabs: the last one to save wins. Use a key per conversation.
 
-## Framework-Agnostic Core (`promptbox`)
+- `engine.loadDraft(draft | json | null)` returns `false` for missing/invalid drafts; `engine.setTokens(tokens, { pasteAttachments?, cursorOffset? })` replaces content programmatically (keeps file attachments).
+- Drafts are plain text in storage. They include pasted content unless `excludePastes` is set, and never `File` objects.
+
+## Without React (`promptbox`)
 
 ```ts
 import { createPromptEngine } from "promptbox";
@@ -358,6 +359,7 @@ Returned URLs must be `https:`/`http:` (validated with `sanitizeUrl`); anything 
 
 ```tsx
 import { getMcpReferences, mcpPromptsToTriggerItems, mcpResourcesToTriggerItems } from "promptbox";
+import { PromptBox } from "promptbox/react";
 
 // Client: lists come from your MCP client (e.g. @modelcontextprotocol/sdk, use-mcp, an API route).
 const triggers = [

@@ -1,23 +1,28 @@
 # promptbox
 
-Headless React AI prompt composer built on a native `<textarea>` (~23 KB core / ~27.2 KB React min+gzip, zero dependencies). Handles inline `@mentions`, `/commands`, paste-collapse, attachments, voice dictation, IME safety, and LLM payload serializers without `contentEditable` quirks.
+A prompt input for AI chats in React. It adds @mentions, /commands, file attachments and large-paste handling to a normal `<textarea>`, so spell check, mobile keyboards and input methods (IME) keep working.
 
 [![npm](https://img.shields.io/npm/v/promptbox.svg)](https://www.npmjs.com/package/promptbox)
 [![CI](https://github.com/ytahirkose/promptbox/actions/workflows/ci.yml/badge.svg)](https://github.com/ytahirkose/promptbox/actions/workflows/ci.yml)
-[![Demo](https://img.shields.io/badge/demo-live-0EA5E9.svg)](https://ytahirkose.github.io/promptbox/)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](https://github.com/ytahirkose/promptbox/blob/main/LICENSE)
 
-[Demo](https://ytahirkose.github.io/promptbox/) · [Guide](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md) · [Changelog](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md) · [llms.txt](https://ytahirkose.github.io/promptbox/llms.txt)
+[Try the demo](https://ytahirkose.github.io/promptbox/)
 
 ## Install
 
 ```bash
 npm install promptbox
-# Optional Tailwind v4 shadcn block:
+```
+
+Or add a component styled with Tailwind v4 to a shadcn project:
+
+```bash
 npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json
 ```
 
-## Quick Start (v1.8.4)
+## Example (v1.8.5)
+
+A composer for `useChat` from the AI SDK, with files as `@` mentions:
 
 ```tsx
 "use client";
@@ -38,61 +43,44 @@ export function ChatComposer() {
       }}
     >
       <PromptBox.Attachments />
-      <div className="relative">
-        <PromptBox.HighlightOverlay />
-        <PromptBox.Input className="relative z-10 w-full bg-transparent" placeholder="Ask anything..." />
-      </div>
-      <div className="flex items-center gap-2">
-        <PromptBox.AttachButton />
-        <PromptBox.VoiceButton />
-        <PromptBox.SubmitButton />
-      </div>
+      <PromptBox.Input aria-label="Message" placeholder="Ask anything..." />
+      <PromptBox.AttachButton />
+      <PromptBox.SubmitButton />
       <PromptBox.Popover portal />
-      <PromptBox.TokenPreview portal />
     </PromptBox>
   );
 }
 ```
 
-Use `submitMode="mod-enter"` for multiline code prompts, `newlineOnTouchEnter` on mobile, and `pasteFilesWithText="prefer-text"` when pasting spreadsheet cells.
+There is no CSS in the package. Style the parts with `className` and the `data-*` attributes listed in the [guide](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md#headless-tailwind-v4--shadcn-recipe).
 
-## Serializers & MCP Triggers
+## What else it does
 
-```ts
-import {
-  getMcpReferences,
-  mcpPromptsToTriggerItems,
-  readAttachmentsAsDataUrls,
-  toAnthropicContentBlocks,
-  toOpenAIResponsesContent,
-  toVercelAIMessage,
-} from "promptbox";
+- Mentions and commands are chips: one Backspace deletes a chip, undo brings it back. `<PromptBox.HighlightOverlay />` draws a background behind them.
+- A long paste becomes an attachment that can be opened, expanded or removed.
+- Enter does not send while an IME is composing. ArrowUp recalls sent prompts.
+- If `onSubmit` throws or returns `false`, the prompt comes back.
+- `<PromptBox.VoiceButton />` dictates with the browser's speech recognition.
+- The submitted prompt converts to messages for the AI SDK, OpenAI (Chat Completions and Responses) and Anthropic.
+- MCP prompts and resources can be the items of a trigger.
+- `promptbox/dom2mcp` lets a browser agent write a draft. Sending needs the user's approval.
 
-const ready = await readAttachmentsAsDataUrls(payload); // or uploadAttachments(payload, uploadFn)
-const modelMsg = toVercelAIMessage(ready, { imagePart: "file" });
-const openai = toOpenAIResponsesContent(ready);
-const anthropic = toAnthropicContentBlocks(ready);
+`createPromptEngine()` from `promptbox` is the same editor without React.
 
-const triggers = [{ char: "/", items: mcpPromptsToTriggerItems(await mcp.listPrompts()) }];
-const { prompts, resources } = getMcpReferences(payload); // re-validate on the server
-```
+## Limits
 
-Text files (`.txt`, `.md`, `.csv`, `.tsv`, `.json`) are framed inline by default so every provider accepts them; that framing is not a security boundary (see [SECURITY.md](https://github.com/ytahirkose/promptbox/blob/main/SECURITY.md)).
+- The input holds plain text and chips. For bold, headings or tables use TipTap or Lexical.
+- It is only the input. For message lists and threads as well, look at assistant-ui.
+- `sendMessage` of `useChat` does not reject when a request fails, so the prompt is not restored then. Show `error`; the user gets the prompt back with ArrowUp.
+- Voice input depends on the browser. The button is disabled where speech recognition is missing.
+- File contents and MCP names are untrusted input for your model. See [SECURITY.md](https://github.com/ytahirkose/promptbox/blob/main/SECURITY.md).
 
-## Core API
+Size: about 23 KB for `promptbox` and 28 KB for `promptbox/react`, which includes it (min+gzip, everything imported). No runtime dependencies. React 18 and 19.
 
-- `promptbox/react`: `<PromptBox>` (`.Input`, `.HighlightOverlay`, `.TokenPreview`, `.Popover`, `.Attachments`, `.AttachButton`, `.VoiceButton`, `.SubmitButton`, `.StopButton`) and `usePromptBox`.
-- `promptbox`: `createPromptEngine`, `createWebSpeechDictation`, `estimatePromptTokens`, `createStorageDraftAdapter`, `sanitizeUrl`, `getCaretCoordinates`.
-- Serializers & MCP: `readAttachmentsAsDataUrls`, `uploadAttachments`, `toVercelAIUIMessage`, `toVercelAIMessage`, `toOpenAIContentParts`, `toOpenAIResponsesContent`, `toAnthropicContentBlocks`, `mcpPromptsToTriggerItems`, `mcpResourcesToTriggerItems`, `getMcpReferences`.
-- `promptbox/dom2mcp`: `registerPromptTools(bridge, engine)` to let browser agents draft prompts (sending always requires user approval).
+## Links
 
-## When to use
+- [Guide](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md): options, components, keyboard, recipes
+- [Changelog](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md)
+- For coding agents: [llms.txt](https://ytahirkose.github.io/promptbox/llms.txt), [llms-full.txt](https://ytahirkose.github.io/promptbox/llms-full.txt), [AGENTS.md](https://github.com/ytahirkose/promptbox/blob/main/AGENTS.md)
 
-Pick `assistant-ui` if you want a full chat runtime and UI primitives, or TipTap/Lexical if you need rich-text formatting inside the input. Pick `promptbox` when you want a small, dependency-free `<textarea>` composer with atomic tokens, paste-collapse, voice input, and provider serializers.
-
-## Docs
-
-- [Full Guide](https://github.com/ytahirkose/promptbox/blob/main/docs/GUIDE.md) · [Changelog](https://github.com/ytahirkose/promptbox/blob/main/CHANGELOG.md) · [SECURITY.md](https://github.com/ytahirkose/promptbox/blob/main/SECURITY.md)
-- [AGENTS.md](https://github.com/ytahirkose/promptbox/blob/main/AGENTS.md) · [llms.txt](https://ytahirkose.github.io/promptbox/llms.txt) · [llms-full.txt](https://ytahirkose.github.io/promptbox/llms-full.txt)
-
-MIT © [Yasar Tahir Kose](https://github.com/ytahirkose)
+MIT © [Yaşar Tahir Köse](https://github.com/ytahirkose)

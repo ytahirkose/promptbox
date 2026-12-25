@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "promptbox",
-  "description": "Zero-dependency headless React AI prompt composer: @mentions, /commands, paste-collapse, attachments, voice, send/stop, and Vercel AI SDK / OpenAI / Anthropic / MCP serializers.",
+  "description": "Prompt input for AI chats in React: @mentions, /commands, attachments, long pastes, voice and send/stop on a native textarea, with messages for the AI SDK, OpenAI and Anthropic.",
   "folders": ["docs"],
   "excludeFolders": ["src/__tests__", "demo", "dist", "node_modules", "type-tests"],
   "excludeFiles": ["CHANGELOG.md"],

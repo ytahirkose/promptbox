@@ -137,6 +137,25 @@ export function createTextToken(text: string, id: string = createId("txt")): Tex
   return { id, kind: "text", text };
 }
 
+/**
+ * Line breaks as `<textarea>` reports them: `\r\n` and `\r` become `\n`. Text that keeps its
+ * `\r` has other offsets than the textarea, so edits and the caret would hit the wrong place.
+ *
+ * @internal
+ */
+export function toLineFeeds(text: string): string {
+  return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
+}
+
+/** `toLineFeeds` for the text and pasted content of tokens. @internal */
+export function toLineFeedTokens(tokens: readonly PromptToken[]): PromptToken[] {
+  return tokens.map((token) =>
+    (token.kind === "text" || token.kind === "paste") && token.text.includes("\r")
+      ? { ...token, text: toLineFeeds(token.text) }
+      : token,
+  );
+}
+
 /** Concatenate all tokens into the editor's compact display text. */
 export function getDisplayText(tokens: readonly PromptToken[]): string {
   let out = "";

@@ -24,7 +24,7 @@ import {
   markEngineOwned,
   shouldSkipSyntheticFilenamePaste,
 } from "../core/paste.js";
-import { snapOffsetOutsideAtomicToken } from "../core/tokens.js";
+import { getTokenSpans, snapOffsetOutsideAtomicToken } from "../core/tokens.js";
 import type {
   ActivePreviewToken,
   AtomicToken,
@@ -38,10 +38,13 @@ import type {
 import { hasClipboardType } from "./clipboard.js";
 import { handleComposerKeyDown } from "./keyboard.js";
 import { copyRect, findTokenRect } from "./token-rect.js";
-import { useIsomorphicLayoutEffect } from "./utils.js";
+import { hasFocus, useIsomorphicLayoutEffect } from "./utils.js";
 
 export interface UsePromptBoxOptions extends PromptBoxOptions {
-  /** Optional externally managed `PromptEngine` instance. */
+  /**
+   * Externally managed `PromptEngine`. It keeps its own options: set `onSubmit`, `triggers`, etc.
+   * in `createPromptEngine()` (or `engine.updateOptions()`), because the option props are ignored.
+   */
   engine?: PromptEngine;
   /** Optional callback fired when an inline atomic token chip is clicked in `HighlightOverlay`. */
   onTokenClick?: (token: AtomicToken, event: MouseEvent<HTMLElement>) => void;
@@ -54,6 +57,34 @@ type InputRefProp =
   | RefObject<HTMLTextAreaElement | null>
   | null
   | undefined;
+
+/** Scroll the input so that its caret is visible, as the browser does for typed and pasted text. */
+function revealCaret(el: HTMLTextAreaElement, offset: number): void {
+  if (el.scrollHeight <= el.clientHeight) return;
+  const { top, height } = measureCaretCoordinates(el, offset);
+  const bottom = top + height - el.clientTop;
+  if (top < el.clientTop) el.scrollTop += top - el.clientTop;
+  else if (bottom > el.clientHeight) el.scrollTop += bottom - el.clientHeight;
+}
+
+/**
+ * The chip that a deletion of one character at `at` cut into. Android keyboards report no key for
+ * Backspace, so the browser has already removed the last character of the chip.
+ */
+function findCutChip(
+  tokens: PromptEngineState["tokens"],
+  prev: string,
+  next: string,
+  at: number,
+): AtomicToken | null {
+  const removed = prev.length - next.length;
+  if (removed < 1 || removed > 2) return null;
+  if (prev.slice(0, at) + prev.slice(at + removed) !== next) return null;
+  for (const { token, start, end } of getTokenSpans(tokens)) {
+    if (token.kind !== "text" && at >= start && at + removed <= end) return token;
+  }
+  return null;
+}
 
 export interface UsePromptBoxReturn {
   engine: PromptEngine;
@@ -173,6 +204,9 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
   const isComposingRef = useRef(false);
   /** The range the user has selected, and the text it was selected in. */
   const rangeRef = useRef<{ start: number; end: number; text: string } | null>(null);
+  /** Text and caret of the last sync; `typedRef` is the text the browser itself produced. */
+  const syncedRef = useRef({ text: "", caret: 0 });
+  const typedRef = useRef<string | null>(null);
   const compositionEndAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [activePreviewToken, setActivePreviewToken] = useState<ActivePreviewToken | null>(null);
@@ -223,8 +257,12 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
   // Sync programmatic cursor updates (chip insertion, atomic deletion, undo, history)
   useIsomorphicLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el || isComposingRef.current) return;
-    if (el.ownerDocument.activeElement !== el) return;
+    const { displayText, cursorOffset } = state;
+    const last = syncedRef.current;
+    const typed = typedRef.current;
+    syncedRef.current = { text: displayText, caret: cursorOffset };
+    typedRef.current = null;
+    if (!el || isComposingRef.current || !hasFocus(el)) return;
     // Text added at the end from outside (an agent, dictation) makes the browser drop the
     // user's selection: put it back. The user's own edits move the caret or change the start.
     const range = rangeRef.current;
@@ -241,9 +279,12 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
     // The engine only tracks a caret. Never collapse a range the user is selecting
     // (Shift+Arrow, Cmd/Ctrl+A, double-click, drag).
     if (el.selectionStart !== el.selectionEnd) return;
-    if (el.selectionStart !== state.cursorOffset) {
-      el.setSelectionRange(state.cursorOffset, state.cursorOffset);
+    if (el.selectionStart !== cursorOffset) {
+      el.setSelectionRange(cursorOffset, cursorOffset);
     }
+    // The browser scrolls to text it inserted itself, not to a paste, undo or chip from here.
+    const isEdit = displayText !== last.text && displayText !== typed;
+    if (isEdit && cursorOffset !== last.caret) revealCaret(el, cursorOffset);
   }, [state.displayText, state.cursorOffset]);
 
   const snapTextareaSelection = useCallback(
@@ -318,9 +359,11 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
               ? types.includes("Files")
               : Array.from(types).includes("Files")
             : false;
-          if (!state.disabled && !state.readOnly && hasFiles) {
+          if (hasFiles) {
+            // Also when no files can be added: the browser would open a dropped file in this tab.
             e.preventDefault();
-            setIsDragging(true);
+            if (state.disabled || state.readOnly) e.dataTransfer.dropEffect = "none";
+            else setIsDragging(true);
           }
           userProps?.onDragOver?.(e);
         },
@@ -372,11 +415,7 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
     <T extends TextareaHTMLAttributes<HTMLTextAreaElement>>(
       userProps?: T & { ref?: InputRefProp },
     ) => {
-      const hasOpenPopover = Boolean(state.activeTrigger);
-      const activeOption =
-        hasOpenPopover && state.triggerItems.length > 0
-          ? getOptionId(state.activeItemIndex)
-          : undefined;
+      const hasOptions = Boolean(state.activeTrigger) && state.triggerItems.length > 0;
 
       const userRef = userProps?.ref;
       const isDisabled = userProps?.disabled ?? state.disabled;
@@ -386,9 +425,9 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
         role: "combobox",
         "aria-autocomplete": "list",
         "aria-haspopup": "listbox",
-        "aria-expanded": hasOpenPopover,
-        "aria-controls": hasOpenPopover ? listboxId : undefined,
-        "aria-activedescendant": activeOption,
+        "aria-expanded": hasOptions,
+        "aria-controls": hasOptions ? listboxId : undefined,
+        "aria-activedescendant": hasOptions ? getOptionId(state.activeItemIndex) : undefined,
         ...userProps,
         disabled: isDisabled || undefined,
         readOnly: isReadOnly || undefined,
@@ -397,11 +436,21 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
         ref: getMergedInputRef(userRef),
         value: state.displayText,
         onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+          const hadRange = rangeRef.current !== null;
           rangeRef.current = null;
           if (!isDisabled && !isReadOnly) {
             const nextVal = e.currentTarget.value;
             const sel = e.currentTarget.selectionStart ?? nextVal.length;
-            engine.setText(nextVal, sel);
+            const { inputType } = e.nativeEvent as InputEvent;
+            const { tokens, displayText } = engine.getSnapshot();
+            const cutChip =
+              !hadRange &&
+              (inputType === "deleteContentBackward" || inputType === "deleteContentForward")
+                ? findCutChip(tokens, displayText, nextVal, sel)
+                : null;
+            typedRef.current = nextVal;
+            if (cutChip) engine.removeToken(cutChip.id);
+            else engine.setText(nextVal, sel);
           }
           userProps?.onChange?.(e);
         },
@@ -427,13 +476,13 @@ export function usePromptBox(options: UsePromptBoxOptions = {}): UsePromptBoxRet
         },
         onCompositionEnd: (e: CompositionEvent<HTMLTextAreaElement>) => {
           isComposingRef.current = false;
-          engine.setComposing(false);
           compositionEndAtRef.current = Date.now();
           if (!isDisabled && !isReadOnly) {
             const val = e.currentTarget.value;
             const sel = e.currentTarget.selectionStart ?? val.length;
             engine.setText(val, sel);
           }
+          engine.setComposing(false); // after the text: it belongs to the same undo step
           userProps?.onCompositionEnd?.(e);
         },
         onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => {

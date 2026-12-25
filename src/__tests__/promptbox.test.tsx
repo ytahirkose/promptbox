@@ -2070,10 +2070,10 @@ describe("audit regressions", () => {
 
     // No matches
     fireEvent.change(input, { target: { value: "ask @zzzzqq", selectionStart: 11 } });
-    expect(screen.getByRole("listbox").textContent).toContain("No matches");
+    expect(screen.getByRole("status").textContent).toContain("No matches");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(input.value).toBe("ask @zzzzqq");
     // Second Enter submits normally
     fireEvent.keyDown(input, { key: "Enter" });
@@ -2081,7 +2081,7 @@ describe("audit regressions", () => {
 
     // Loading
     fireEvent.change(input, { target: { value: "#ta", selectionStart: 3 } });
-    expect(screen.getByRole("listbox").getAttribute("data-loading")).toBe("true");
+    expect(screen.getByRole("status").getAttribute("data-loading")).toBe("true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     await act(async () => {

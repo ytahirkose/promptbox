@@ -11,7 +11,7 @@ import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CaretCoordinates, TriggerItem } from "../../types.js";
 import { usePromptBoxContext } from "../context.js";
-import { assignRef, useIsomorphicLayoutEffect } from "../utils.js";
+import { assignRef, startedInside, useIsomorphicLayoutEffect } from "../utils.js";
 
 export interface PromptBoxPopoverRenderProps {
   items: TriggerItem[];
@@ -162,13 +162,8 @@ export const PromptBoxPopover: ForwardRefExoticComponent<
       ctx.inputRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
     if (!isOpen || !ownerDoc) return;
     const handleOutsidePointer = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (popoverRef.current?.contains(target)) return;
-      if (ctx.inputRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest('[data-promptbox-trigger="true"]')) {
-        return;
-      }
+      const own = [popoverRef.current, ctx.inputRef.current];
+      if (startedInside(e, own, '[data-promptbox-trigger="true"]')) return;
       ctx.engine.dismissTrigger();
     };
     ownerDoc.addEventListener("mousedown", handleOutsidePointer);
@@ -267,11 +262,17 @@ export const PromptBoxPopover: ForwardRefExoticComponent<
     }
   }
 
+  // A listbox must have options: "Loading..." and "No matches" are a status message.
+  const roleProps =
+    isOpen && triggerItems.length === 0
+      ? { role: "status" }
+      : { role: "listbox", "aria-label": "Suggestions" };
+
   const popoverEl = (
     <div
       ref={setRefs}
       id={ctx.listboxId}
-      role="listbox"
+      {...roleProps}
       hidden={!isOpen}
       data-open={isOpen ? "true" : "false"}
       data-loading={triggerLoading ? "true" : "false"}

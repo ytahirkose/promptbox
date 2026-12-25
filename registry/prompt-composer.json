@@ -3,9 +3,9 @@
   "name": "prompt-composer",
   "type": "registry:component",
   "title": "AI Prompt Bar",
-  "description": "Cursor / Claude-grade AI prompt composer powered by promptbox with inline @mentions, /commands, HighlightOverlay, Smart Paste-Collapse tray, and Tailwind v4 styling.",
+  "description": "Prompt input for AI chats with @mentions, /commands, attachments and long pastes, built with promptbox and styled with Tailwind v4.",
   "dependencies": [
-    "promptbox@^1.8.4"
+    "promptbox@^1.8.5"
   ],
   "files": [
     {

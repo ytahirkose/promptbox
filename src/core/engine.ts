@@ -56,6 +56,8 @@ import {
   isCursorBeforeAtomicToken,
   normalizeTokens,
   serializeTokens,
+  toLineFeeds,
+  toLineFeedTokens,
 } from "./tokens.js";
 import { TriggerSession } from "./trigger-session.js";
 
@@ -86,22 +88,26 @@ export class PromptEngine {
   private snapshot: PromptEngineState;
 
   private composing = false;
+  /** The current composition already changed the text (its steps are one undo step). */
+  private compositionEdited = false;
 
   constructor(options: PromptBoxOptions = {}) {
     this.options = { ...options };
     this.undoStack = new UndoStack<EditorSnapshot>(options.maxUndoStack ?? 100);
     this.promptHistory = new PromptHistory(
       options.maxSentHistory ?? options.maxHistory ?? 50,
-      options.initialHistory,
+      options.initialHistory?.map((entry) =>
+        typeof entry === "string" ? toLineFeeds(entry) : toLineFeedTokens(entry),
+      ),
     );
 
     const seedValue =
       options.value !== undefined ? options.value : (options.initialValue ?? options.defaultValue);
 
     if (options.initialTokens && options.initialTokens.length > 0) {
-      this.tokens = normalizeTokens(options.initialTokens);
+      this.tokens = normalizeTokens(toLineFeedTokens(options.initialTokens));
     } else if (seedValue && seedValue.length > 0) {
-      this.tokens = [createTextToken(seedValue)];
+      this.tokens = [createTextToken(toLineFeeds(seedValue))];
     } else {
       this.tokens = [];
     }
@@ -155,9 +161,10 @@ export class PromptEngine {
     if (nextOptions.value !== undefined) {
       const currentSerialized = serializeTokens(this.tokens);
       const currentDisplay = getDisplayText(this.tokens);
-      if (nextOptions.value !== currentSerialized && nextOptions.value !== currentDisplay) {
+      const nextValue = toLineFeeds(nextOptions.value);
+      if (nextValue !== currentSerialized && nextValue !== currentDisplay) {
         // Diff in serialized space so chips outside the changed region survive.
-        const reconciled = reconcileSerializedChange(this.tokens, nextOptions.value);
+        const reconciled = reconcileSerializedChange(this.tokens, nextValue);
         this.tokens = reconciled.tokens;
         this.cursor = reconciled.cursor;
         needsEvaluate = true;
@@ -204,23 +211,27 @@ export class PromptEngine {
   }
 
   /** Reconcile a full display-text change (e.g. from a controlled `<textarea>`). */
-  setText(nextDisplayText: string, selectionOffset: number = nextDisplayText.length): void {
+  setText(text: string, selectionOffset?: number): void {
     if (this.options.disabled || this.options.readOnly) return;
 
+    const nextDisplayText = toLineFeeds(text);
+    const caret = selectionOffset ?? nextDisplayText.length;
     const prevDisplay = getDisplayText(this.tokens);
     if (prevDisplay === nextDisplayText) {
-      this.setCursorOffset(selectionOffset);
+      this.setCursorOffset(caret);
       return;
     }
 
     const now = Date.now();
     const isSimpleDelta = Math.abs(nextDisplayText.length - prevDisplay.length) === 1;
-    if (!isSimpleDelta || now - this.lastTextEditTime > 600) {
+    const continuesComposition = this.composing && this.compositionEdited;
+    if (!continuesComposition && (!isSimpleDelta || now - this.lastTextEditTime > 600)) {
       this.pushUndoSnapshot();
     }
     this.lastTextEditTime = now;
+    this.compositionEdited = this.composing;
 
-    const result = reconcileTextChange(this.tokens, nextDisplayText, selectionOffset);
+    const result = reconcileTextChange(this.tokens, nextDisplayText, caret);
     this.tokens = result.tokens;
     this.cursor = result.cursor;
     this.promptHistory.resetNavigation();
@@ -238,6 +249,7 @@ export class PromptEngine {
 
   /** Called by the UI binding when a composition starts or ends (`usePromptBox` does this). */
   setComposing(composing: boolean): void {
+    if (composing !== this.composing) this.compositionEdited = false;
     this.composing = composing;
   }
 
@@ -270,7 +282,7 @@ export class PromptEngine {
     if (this.options.disabled || this.options.readOnly) return;
     if (text.length === 0) return;
     this.pushUndoSnapshot();
-    const result = insertText(this.tokens, this.cursor, text);
+    const result = insertText(this.tokens, this.cursor, toLineFeeds(text));
     this.tokens = result.tokens;
     this.cursor = result.cursor;
     this.promptHistory.resetNavigation();
@@ -291,9 +303,10 @@ export class PromptEngine {
     if (this.options.disabled || this.options.readOnly) return;
     this.pushUndoSnapshot();
     // Clone so later mutation of the caller's object never leaks into editor state.
-    const fullToken: PromptToken = cloneToken(
+    const cloned: PromptToken = cloneToken(
       "id" in token && token.id ? token : ({ ...token, id: createId(token.kind) } as PromptToken),
     );
+    const fullToken = toLineFeedTokens([cloned])[0]!;
     const result = insertToken(this.tokens, this.cursor, fullToken, options);
     this.tokens = result.tokens;
     this.cursor = result.cursor;
@@ -455,7 +468,7 @@ export class PromptEngine {
 
     this.pushUndoSnapshot();
     this.attachments = this.attachments.filter((a) => a.id !== id);
-    const inserted = insertText(this.tokens, this.cursor, trayTarget.content);
+    const inserted = insertText(this.tokens, this.cursor, toLineFeeds(trayTarget.content));
     this.tokens = inserted.tokens;
     this.cursor = inserted.cursor;
     this.promptHistory.resetNavigation();
@@ -633,7 +646,7 @@ export class PromptEngine {
     this.tokens = cloneTokens(prev.tokens);
     this.cursor = { ...prev.cursor };
     this.attachments = mergeAttachmentsForSnapshot(this.attachments, prev);
-    this.lastTextEditTime = 0;
+    this.endUndoGroup();
     this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
@@ -648,7 +661,7 @@ export class PromptEngine {
     this.tokens = cloneTokens(next.tokens);
     this.cursor = { ...next.cursor };
     this.attachments = mergeAttachmentsForSnapshot(this.attachments, next);
-    this.lastTextEditTime = 0;
+    this.endUndoGroup();
     this.promptHistory.resetNavigation();
     this.evaluateTrigger();
     this.commit(true);
@@ -664,7 +677,6 @@ export class PromptEngine {
     if (leavesDraft) {
       // Editing the recalled prompt drops the saved draft: keep it reachable through undo.
       this.pushUndoSnapshot();
-      this.lastTextEditTime = 0;
     }
     this.tokens = entry;
     this.cursor = { tokenIndex: this.tokens.length, offset: 0 };
@@ -832,6 +844,7 @@ export class PromptEngine {
       this.cursor = { tokenIndex: 0, offset: 0 };
       this.attachments = [];
       this.undoStack.clear();
+      this.endUndoGroup();
       this.trigger.allowReopen();
       this.evaluateTrigger(true);
     }
@@ -941,7 +954,7 @@ export class PromptEngine {
     options?: { pasteAttachments?: readonly PasteAttachment[]; cursorOffset?: number },
   ): void {
     this.pushUndoSnapshot();
-    this.tokens = normalizeTokens(cloneTokens(tokens));
+    this.tokens = normalizeTokens(toLineFeedTokens(cloneTokens(tokens)));
     if (options?.pasteAttachments) {
       const pastes = options.pasteAttachments.map((p) => ({ ...p }));
       this.attachments = [...this.attachments.filter(isFileAttachment), ...pastes];
@@ -1041,6 +1054,13 @@ export class PromptEngine {
 
   private pushUndoSnapshot(): void {
     this.undoStack.push(this.captureEditorSnapshot());
+    this.endUndoGroup();
+  }
+
+  /** The next typed character starts an undo step of its own. */
+  private endUndoGroup(): void {
+    this.lastTextEditTime = 0;
+    this.compositionEdited = false;
   }
 
   private evaluateTrigger(forceRefresh = false): void {

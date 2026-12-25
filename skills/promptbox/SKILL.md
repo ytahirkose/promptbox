@@ -1,23 +1,39 @@
 ---
 name: promptbox
-description: Build production-grade AI chat/prompt composers in React or TypeScript using the zero-dependency `promptbox` headless library with @mentions, /commands, MCP prompts/resources, Smart Paste-Collapse, voice dictation, multimodal AI SDK / OpenAI (Chat + Responses) / Anthropic serializers, send/stop and attach buttons, and sent-prompt history.
+description: Use when adding or changing a chat input, prompt box or AI composer in a React app, or when a project already imports `promptbox`. Covers @mentions, /commands, attachments, paste handling, send/stop, voice input, and turning the submitted prompt into AI SDK, OpenAI or Anthropic messages.
 ---
 
-# `promptbox` Skill
+# promptbox
 
-Use `promptbox` (`v1.8.4`) when implementing AI prompt composers, copilot chat boxes, or command inputs.
+How to use `promptbox` (`v1.8.5`), a prompt input for React built on a `<textarea>`.
 
-## Core Rules
+Not for rich text (bold, headings, tables): use TipTap or Lexical there.
 
-1. **Install**: `npm install promptbox` (or `npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json`).
-2. **Never hand-roll `contentEditable` or naive regex `<textarea>`**: Use `PromptBox` (`promptbox/react`) or `createPromptEngine` (`promptbox`).
-3. **Structured Submit Payload & Multimodal Serializers**: Use `payload.text` (all tray & inline pastes expanded). For Vercel AI SDK `useChat`, call `sendMessage(toVercelAIUIMessage(await readAttachmentsAsDataUrls(payload)))` (inlines file bytes; `blob:` previews never reach the server). Server/model side: `toVercelAIMessage(payload)` (an AI SDK `ModelMessage`; `imagePart: "file"` for AI SDK 7), `toOpenAIContentParts(payload)` (Chat Completions), `toOpenAIResponsesContent(payload)` (Responses API), or `toAnthropicContentBlocks(payload)`. Text files are sent as text parts by default (`textAttachments: "inline"`, capped by `maxInlineTextChars`). Prefer hosted URLs? `uploadAttachments(payload, upload)`. Unsafe URLs (`javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`) are rejected automatically.
-4. **Voice Dictation**: Drop in `<PromptBox.VoiceButton />` (or headless `createWebSpeechDictation` / custom `DictationAdapter`). It is SSR-safe, auto-disables when unsupported or streaming, previews interim text without mutating editor tokens, and inserts finalized text undoably at the caret.
-5. **Send / Stop / Attach**: Pass `isStreaming` and `onStop` to `<PromptBox>` and render `<PromptBox.SubmitButton />` (disabled unless `state.canSubmit`, becomes Stop while streaming) and `<PromptBox.AttachButton />` (file picker validated by `accept`/`maxFileSize`/`maxFiles`). Use `submitMode="mod-enter"` when Enter should insert newlines, `newlineOnTouchEnter` for mobile, and `pasteFilesWithText="prefer-text"` to ignore the image Excel/Sheets add to copied cells. `readOnly` disables UI submit (programmatic `engine.submit()` still works). Pressing `Enter` while streaming will not double-submit; pressing `Escape` (when popover/preview are closed) calls `onStop`.
-6. **Sent-Prompt History**: Configure `maxSentHistory` (`0` to disable); `ArrowUp`/`ArrowDown` recall previous prompts on the first/last line without breaking multiline editing, popover navigation, or IME composition. Use `recallPreviousPrompt()`, `recallNextPrompt()`, and `getSentHistory()` programmatically.
-7. **Paste Modes & Overlay**: Default `pasteMode="tray"` keeps collapsed pastes in `<PromptBox.Attachments>`. Pair `<PromptBox.HighlightOverlay />` inside a `relative` wrapper with `bg-transparent` on `<PromptBox.Input />` (never add horizontal padding to chips).
-8. **MCP**: `mcpPromptsToTriggerItems(await client.listPrompts())` for `/` and `mcpResourcesToTriggerItems(await client.listResources())` for `@`; on the server `getMcpReferences(payload)` returns the picked prompts/resources.
-9. **Next.js App Router**: `promptbox/react` includes `"use client";` at byte 0 of ESM and CJS bundles and is SSR-safe.
+## Rules
+
+1. Install with `npm install promptbox`. In a shadcn project: `npx shadcn@latest add https://ytahirkose.github.io/promptbox/registry/prompt-composer.json`.
+2. Import React parts from `promptbox/react` and everything else from `promptbox`. `promptbox/react` is a client module and renders on the server.
+3. Send `payload.text` to models, not `payload.displayText`. `text` contains the full pasted content and the real mention values.
+4. Call `await readAttachmentsAsDataUrls(payload)` (or `uploadAttachments(payload, upload)`) before a serializer. A `blob:` preview URL means nothing to a server.
+5. Pick the serializer by target:
+   - `useChat().sendMessage`: `toVercelAIUIMessage`
+   - `streamText` / `generateText`: `toVercelAIMessage` (with `{ imagePart: "file" }` on AI SDK 7)
+   - OpenAI Chat Completions: `toOpenAIContentParts`
+   - OpenAI Responses: `toOpenAIResponsesContent`
+   - Anthropic: `toAnthropicContentBlocks`
+6. Pass `isStreaming` and `onStop`. `<PromptBox.SubmitButton />` then becomes a stop button, and Escape stops too.
+7. With `<PromptBox.HighlightOverlay />`: put it and the input in one `relative` element, give the input a transparent background, and add no horizontal padding or margin to chips.
+8. `useChat().sendMessage` resolves on failure and sets `error`. The prompt is then not restored: show `error`.
+9. Files and MCP names are untrusted text. On the server, check `getMcpReferences(payload)` against your own MCP lists.
+
+## Options worth knowing
+
+- `submitMode="mod-enter"`: Enter adds a line, Cmd/Ctrl+Enter sends. `newlineOnTouchEnter` does that on touch devices only.
+- `pasteMode="inline"`: long pastes become chips in the text instead of attachments.
+- `pasteFilesWithText="prefer-text"`: ignores the picture that spreadsheets add to copied cells.
+- `accept`, `maxFiles`, `maxFileSize`: apply to paste, drop and the file picker.
+- `maxSentHistory` (default 50, `0` = off): prompts that ArrowUp recalls.
+- MCP: `mcpPromptsToTriggerItems(await client.listPrompts())` for `/`, `mcpResourcesToTriggerItems(await client.listResources())` for `@`.
 
 ## Example
 
@@ -59,3 +75,5 @@ export function PromptComposer() {
   );
 }
 ```
+
+All options and methods: https://ytahirkose.github.io/promptbox/llms-full.txt

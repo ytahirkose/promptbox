@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { getTokenDisplayText } from "../../core/tokens.js";
 import type { AtomicToken, TokenPreviewRect } from "../../types.js";
 import { usePromptBoxContext } from "../context.js";
-import { assignRef, useIsomorphicLayoutEffect } from "../utils.js";
+import { assignRef, startedInside, useIsomorphicLayoutEffect } from "../utils.js";
 
 export interface PromptBoxTokenPreviewHelpers {
   remove: () => void;
@@ -118,12 +118,7 @@ export const PromptBoxTokenPreview: ForwardRefExoticComponent<
     };
 
     const handlePointerDown = (e: globalThis.MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (previewRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-promptbox-token-id]")) {
-        return;
-      }
+      if (startedInside(e, [previewRef.current], "[data-promptbox-token-id]")) return;
       ctx.dismissTokenPreview();
     };
 
